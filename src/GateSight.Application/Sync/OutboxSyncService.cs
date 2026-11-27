@@ -1,4 +1,5 @@
 using GateSight.Application.Abstractions;
+using GateSight.Application.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace GateSight.Application.Sync;
@@ -25,6 +26,7 @@ public sealed class OutboxSyncService : IDisposable
     private readonly OutboxSyncOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<OutboxSyncService> _logger;
+    private readonly PipelineMetrics? _metrics;
     private readonly SemaphoreSlim _signal = new(0, 1);
 
     public OutboxSyncService(
@@ -34,7 +36,8 @@ public sealed class OutboxSyncService : IDisposable
         SyncRetryPolicy retryPolicy,
         ILogger<OutboxSyncService> logger,
         OutboxSyncOptions? options = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        PipelineMetrics? metrics = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _syncTarget = syncTarget ?? throw new ArgumentNullException(nameof(syncTarget));
@@ -43,7 +46,10 @@ public sealed class OutboxSyncService : IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _options = options ?? new OutboxSyncOptions();
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _metrics = metrics;
     }
+
+    public string TargetName => _syncTarget.TargetName;
 
     public void NotifyPendingWork()
     {
@@ -122,6 +128,7 @@ public sealed class OutboxSyncService : IDisposable
             {
                 await _storage.MarkOutboxSentAsync(message.EventId, _timeProvider.GetUtcNow(), cancellationToken)
                     .ConfigureAwait(false);
+                _metrics?.RecordSyncAttempt(_syncTarget.TargetName, "success");
                 sent++;
                 continue;
             }
@@ -135,6 +142,7 @@ public sealed class OutboxSyncService : IDisposable
             {
                 await _storage.MarkOutboxDeadLetterAsync(message.EventId, nextAttemptCount, error, cancellationToken)
                     .ConfigureAwait(false);
+                _metrics?.RecordSyncAttempt(_syncTarget.TargetName, "dead_letter");
                 deadLettered++;
                 _logger.LogWarning(
                     "Outbox event {EventId} moved to DeadLetter after {Attempts} attempts. Error: {Error}",
@@ -151,6 +159,7 @@ public sealed class OutboxSyncService : IDisposable
                     _timeProvider.GetUtcNow() + delay,
                     error,
                     cancellationToken).ConfigureAwait(false);
+                _metrics?.RecordSyncAttempt(_syncTarget.TargetName, "retry");
                 retried++;
             }
         }
