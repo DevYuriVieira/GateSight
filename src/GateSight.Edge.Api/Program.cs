@@ -1,9 +1,181 @@
+using GateSight.Application.Abstractions;
+using GateSight.Application.Pipeline;
+using GateSight.Application.Sync;
+using GateSight.Domain.Consensus;
+using GateSight.Domain.Decisions;
+using GateSight.Domain.Policies;
+using GateSight.Edge.Api.Endpoints;
+using GateSight.Edge.Api.Integrations;
+using GateSight.Edge.Api.Services;
+using GateSight.Edge.Api.Streaming;
+using GateSight.Edge.Api.Workers;
+using GateSight.Inference.Onnx;
+using GateSight.Inference.Synthetic;
+using GateSight.Storage.Cache;
+using GateSight.Storage.Sqlite;
+using Microsoft.Extensions.FileProviders;
+using OpenTelemetry.Metrics;
+
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = ctx =>
+    {
+        ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier;
+    };
+});
+
+builder.Services.AddOpenApi();
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics =>
+    {
+        metrics.AddMeter(PipelineMetrics.MeterName);
+        metrics.AddPrometheusExporter();
+    });
+
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Storage").Get<SqliteStorageOptions>() ?? new SqliteStorageOptions());
+builder.Services.AddSingleton(sp => new EdgeBootstrapOptions
+{
+    SeedDemoPolicies = sp.GetRequiredService<IConfiguration>().GetValue("Storage:SeedDemoPolicies", true)
+});
+builder.Services.AddSingleton(sp => new OutboxSyncOptions
+{
+    BatchSize = sp.GetRequiredService<IConfiguration>().GetValue("Sync:BatchSize", 20),
+    PollInterval = TimeSpan.FromMilliseconds(sp.GetRequiredService<IConfiguration>().GetValue("Sync:PollIntervalMs", 1000))
+});
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Security").Get<SecurityOptions>() ?? new SecurityOptions());
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Sync:ParkMesh").Get<ParkMeshSyncOptions>() ?? new ParkMeshSyncOptions());
+builder.Services.AddSingleton<EdgeReadinessState>();
+
+builder.Services.AddSingleton<SqliteConnectionFactory>();
+builder.Services.AddSingleton<SqliteEdgeStore>();
+builder.Services.AddSingleton<IEdgeStorage>(sp => sp.GetRequiredService<SqliteEdgeStore>());
+
+builder.Services.AddSingleton<FrozenPolicyCache>();
+builder.Services.AddSingleton<IPolicyCache>(sp => sp.GetRequiredService<FrozenPolicyCache>());
+builder.Services.AddSingleton<IPolicyLookup>(sp => sp.GetRequiredService<FrozenPolicyCache>());
+
+builder.Services.AddSingleton(sp =>
+{
+    var cooldownSeconds = sp.GetRequiredService<IConfiguration>().GetValue("Gate:AntiPassbackCooldownSeconds", 15);
+    return new AntiPassbackGuard(
+        new AntiPassbackOptions { CooldownDuration = TimeSpan.FromSeconds(Math.Max(0, cooldownSeconds)) },
+        sp.GetRequiredService<TimeProvider>());
+});
+
+builder.Services.AddSingleton(sp =>
+{
+    var consensusOptions = sp.GetRequiredService<IConfiguration>().GetSection("Consensus").Get<ConsensusOptions>()
+                           ?? new ConsensusOptions();
+    return new MultiFrameConsensusAggregator(consensusOptions, sp.GetRequiredService<TimeProvider>());
+});
+
+builder.Services.AddSingleton(sp =>
+{
+    var modeText = sp.GetRequiredService<IConfiguration>().GetValue("Gate:Mode", nameof(GateMode.StrictWhitelistOnly));
+    var gateMode = Enum.TryParse<GateMode>(modeText, ignoreCase: true, out var parsed)
+        ? parsed
+        : GateMode.StrictWhitelistOnly;
+
+    return new GateDecisionEngine(
+        sp.GetRequiredService<IPolicyLookup>(),
+        sp.GetRequiredService<AntiPassbackGuard>(),
+        new GateDecisionOptions { Mode = gateMode },
+        sp.GetRequiredService<TimeProvider>());
+});
+
+builder.Services.AddSingleton<SyntheticPlateFrameGenerator>();
+builder.Services.AddSingleton<IAnprEngine>(sp =>
+{
+    var inferenceOptions = sp.GetRequiredService<IConfiguration>().GetSection("Inference").Get<OnnxInferenceOptions>()
+                           ?? new OnnxInferenceOptions();
+    var useOnnx = string.Equals(inferenceOptions.Provider, "Onnx", StringComparison.OrdinalIgnoreCase) ||
+                  (string.Equals(inferenceOptions.Provider, "Auto", StringComparison.OrdinalIgnoreCase) &&
+                   inferenceOptions.HasLocalModels);
+
+    return useOnnx ? new OnnxAnprEngine(inferenceOptions) : new DeterministicAnprEngine();
+});
+
+builder.Services.AddSingleton<NetworkFaultToggle>();
+builder.Services.AddSingleton(_ => new SyncRetryPolicy());
+builder.Services.AddSingleton<PipelineMetrics>();
+builder.Services.AddSingleton<SseEventStreamHub>();
+builder.Services.AddSingleton<SimulatedBarrierActuator>();
+builder.Services.AddSingleton<IBarrierActuator>(sp => sp.GetRequiredService<SimulatedBarrierActuator>());
+builder.Services.AddSingleton<FrameIngestionChannel>();
+
+builder.Services.AddHttpClient<ParkMeshAllocationSyncTarget>();
+builder.Services.AddSingleton<LocalSinkTarget>();
+builder.Services.AddSingleton<ISyncTarget>(sp =>
+{
+    var targetMode = sp.GetRequiredService<IConfiguration>().GetValue("Sync:Target", "LocalSink");
+    return string.Equals(targetMode, "ParkMesh", StringComparison.OrdinalIgnoreCase)
+        ? sp.GetRequiredService<ParkMeshAllocationSyncTarget>()
+        : sp.GetRequiredService<LocalSinkTarget>();
+});
+
+builder.Services.AddSingleton<OutboxSyncService>(sp => new OutboxSyncService(
+    sp.GetRequiredService<IEdgeStorage>(),
+    sp.GetRequiredService<ISyncTarget>(),
+    sp.GetRequiredService<NetworkFaultToggle>(),
+    sp.GetRequiredService<SyncRetryPolicy>(),
+    sp.GetRequiredService<ILogger<OutboxSyncService>>(),
+    sp.GetRequiredService<OutboxSyncOptions>(),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<PipelineMetrics>()));
+
+builder.Services.AddSingleton<GateProcessingPipeline>(sp => new GateProcessingPipeline(
+    sp.GetRequiredService<IAnprEngine>(),
+    sp.GetRequiredService<MultiFrameConsensusAggregator>(),
+    sp.GetRequiredService<GateDecisionEngine>(),
+    sp.GetRequiredService<IEdgeStorage>(),
+    sp.GetRequiredService<NetworkFaultToggle>(),
+    sp.GetRequiredService<IBarrierActuator>(),
+    sp.GetRequiredService<OutboxSyncService>(),
+    sp.GetRequiredService<TimeProvider>()));
+
+builder.Services.AddSingleton<GateOrchestratorService>();
+
+builder.Services.AddHostedService<EdgeBootstrapHostedService>();
+builder.Services.AddHostedService<OutboxSyncWorker>();
 
 var app = builder.Build();
 
-app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+var webDirectory = ResolveWebDirectory(app.Environment.ContentRootPath);
+if (webDirectory is not null)
+{
+    var fileProvider = new PhysicalFileProvider(webDirectory);
+    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = fileProvider });
+}
+
+app.MapOpenApi("/openapi/v1.json");
+app.MapPrometheusScrapingEndpoint("/metrics");
+app.MapHealthEndpoints();
+app.MapGateEndpoints();
+app.MapPolicyEndpoints();
+app.MapSyncEndpoints();
 
 app.Run();
+
+static string? ResolveWebDirectory(string contentRootPath)
+{
+    string[] candidates =
+    [
+        Path.Combine(contentRootPath, "web"),
+        Path.GetFullPath(Path.Combine(contentRootPath, "..", "..", "web")),
+        Path.Combine(Directory.GetCurrentDirectory(), "web")
+    ];
+
+    return candidates.FirstOrDefault(Directory.Exists);
+}
 
 public partial class Program;
