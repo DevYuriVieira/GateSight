@@ -1,0 +1,77 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36109.1
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{4F3E2D1C-5B6A-4789-8012-3456789ABCDE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Domain", "src\GateSight.Domain\GateSight.Domain.csproj", "{11111111-1111-4111-8111-111111111101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Application", "src\GateSight.Application\GateSight.Application.csproj", "{11111111-1111-4111-8111-111111111102}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Inference", "src\GateSight.Inference\GateSight.Inference.csproj", "{11111111-1111-4111-8111-111111111103}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Storage", "src\GateSight.Storage\GateSight.Storage.csproj", "{11111111-1111-4111-8111-111111111104}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Edge.Api", "src\GateSight.Edge.Api\GateSight.Edge.Api.csproj", "{11111111-1111-4111-8111-111111111105}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.UnitTests", "tests\GateSight.UnitTests\GateSight.UnitTests.csproj", "{22222222-2222-4222-8222-222222222201}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.IntegrationTests", "tests\GateSight.IntegrationTests\GateSight.IntegrationTests.csproj", "{22222222-2222-4222-8222-222222222202}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GateSight.Benchmarks", "tests\GateSight.Benchmarks\GateSight.Benchmarks.csproj", "{22222222-2222-4222-8222-222222222203}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{11111111-1111-4111-8111-111111111101}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111101}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111101}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11111111-1111-4111-8111-111111111101}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11111111-1111-4111-8111-111111111102}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111102}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111102}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11111111-1111-4111-8111-111111111102}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11111111-1111-4111-8111-111111111103}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111103}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111103}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11111111-1111-4111-8111-111111111103}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11111111-1111-4111-8111-111111111104}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111104}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111104}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11111111-1111-4111-8111-111111111104}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11111111-1111-4111-8111-111111111105}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111105}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11111111-1111-4111-8111-111111111105}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11111111-1111-4111-8111-111111111105}.Release|Any CPU.Build.0 = Release|Any CPU
+		{22222222-2222-4222-8222-222222222201}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222201}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222201}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{22222222-2222-4222-8222-222222222201}.Release|Any CPU.Build.0 = Release|Any CPU
+		{22222222-2222-4222-8222-222222222202}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222202}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222202}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{22222222-2222-4222-8222-222222222202}.Release|Any CPU.Build.0 = Release|Any CPU
+		{22222222-2222-4222-8222-222222222203}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222203}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{22222222-2222-4222-8222-222222222203}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{22222222-2222-4222-8222-222222222203}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{11111111-1111-4111-8111-111111111101} = {9A19103F-16F7-4668-BE54-9A1E7A4F7556}
+		{11111111-1111-4111-8111-111111111102} = {9A19103F-16F7-4668-BE54-9A1E7A4F7556}
+		{11111111-1111-4111-8111-111111111103} = {9A19103F-16F7-4668-BE54-9A1E7A4F7556}
+		{11111111-1111-4111-8111-111111111104} = {9A19103F-16F7-4668-BE54-9A1E7A4F7556}
+		{11111111-1111-4111-8111-111111111105} = {9A19103F-16F7-4668-BE54-9A1E7A4F7556}
+		{22222222-2222-4222-8222-222222222201} = {4F3E2D1C-5B6A-4789-8012-3456789ABCDE}
+		{22222222-2222-4222-8222-222222222202} = {4F3E2D1C-5B6A-4789-8012-3456789ABCDE}
+		{22222222-2222-4222-8222-222222222203} = {4F3E2D1C-5B6A-4789-8012-3456789ABCDE}
+	EndGlobalSection
+EndGlobal

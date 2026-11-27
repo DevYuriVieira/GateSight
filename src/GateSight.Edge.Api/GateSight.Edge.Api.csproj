@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>GateSight.Edge.Api</RootNamespace>
+    <AssemblyName>GateSight.Edge.Api</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GateSight.Application\GateSight.Application.csproj" />
+    <ProjectReference Include="..\GateSight.Inference\GateSight.Inference.csproj" />
+    <ProjectReference Include="..\GateSight.Storage\GateSight.Storage.csproj" />
+  </ItemGroup>
+</Project>

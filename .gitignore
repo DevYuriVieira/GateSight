@@ -1,0 +1,48 @@
+# Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Test & Benchmark outputs
+TestResults/
+BenchmarkDotNet.Artifacts/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Local SQLite Edge databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Large ONNX model binaries (plug-and-play locally)
+models/*.onnx
+models/*.ort
+
+# OS files
+.DS_Store
+Thumbs.db

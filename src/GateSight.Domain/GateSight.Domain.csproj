@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>GateSight.Domain</RootNamespace>
+    <AssemblyName>GateSight.Domain</AssemblyName>
+  </PropertyGroup>
+</Project>
