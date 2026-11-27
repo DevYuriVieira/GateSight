@@ -1,65 +1,124 @@
 # GateSight
 
-**Motor de Cancela Autônoma *Edge* de Baixa Latência com Visão Computacional Embarcada (ANPR/LPR)**, construído em **.NET 10 (C# 14)** com foco em operação **Offline-First**, orçamento de latência **sub-50ms** e **hot path Low-GC**.
+Offline-first edge ANPR/LPR gate control engine built with **.NET 10 (C# 14)** for deterministic **sub-50ms** barrier decisions and a **low-GC** hot path.
 
 ---
 
-## 1. O Problema Real
+## Problem Statement
 
-Cancelas tradicionais de estacionamentos, condomínios logísticos e pedágios *Free-Flow* falham em quatro pontos críticos:
+Conventional parking barriers, logistics gates, and free-flow access lanes typically break down across four operational failure modes:
 
-1. **Dependência de rede no caminho crítico:** quando a internet oscila ou o servidor central fica lento, a cancela trava e forma fila.
-2. **Falso-negativos por frame borrado:** um único frame da câmera com desfoque de movimento ou reflexo lê `ABC1D28` em vez de `ABC1D23` e bloqueia um motorista autorizado.
-3. **Pressão de Garbage Collector em alta taxa de frames:** alocar novos arrays de imagem/tensor e strings a 15–30 FPS por câmera gera pausas de GC (Gen2/LOH) e *tail latency* (P99 imprevisível).
-4. **Perda de auditoria em queda de energia/rede:** soluções *in-memory* perdem eventos de passagem se o equipamento reiniciar sem conectividade.
-
-## 2. Como o GateSight Resolve
-
-- **Single-Node Edge (.NET 10):** 1 único processo enxuto rodando localmente na cancela — sem microsserviços, sem Redis/RabbitMQ/PostgreSQL na borda.
-- **Visão Computacional Embarcada (ONNX Runtime):** detecção de placa + OCR locais com *session pooling*, *warm-up* no startup e **gerador sintético determinístico** de frames para testes, benchmarks e CI sem câmera física.
-- **Hot Path Low-GC (`Span<T>` & `ArrayPool<T>`):** pré-processamento com buffers reaproveitados e normalização/correção posicional de placas **Mercosul (`AAA0A00`) e padrão antigo (`AAA0000`)** com alocação mínima comprovada via **BenchmarkDotNet**.
-- **Consenso Multi-Frame + Anti-Passback:** janela temporal deslizante (3–5 frames) com votação ponderada por confiança antes de acionar a cancela, combinada com *cooldown* por placa para impedir múltiplos acionamentos para o mesmo veículo.
-- **Offline-First Real (L1 `FrozenDictionary` + SQLite `WAL`):** decisões de acesso em nanosegundos em memória (swap atômico, zero lock) + persistência durável em disco (`SQLite WAL` + outbox local) com drenagem idempotente e *exponential backoff* quando a rede retornar.
-- **Integração Opcional com o `ParkMesh`:** 100% independente em execução isolada, mas capaz de encaminhar eventos `VehicleAdmitted` diretamente para `POST /api/parking/allocations` do `ParkMesh` quando online.
-- **Simulador Visual Leve (`web/`):** console HTML5/Canvas zero-build via SSE para acompanhar frames, *bounding boxes*, consenso OCR, estado da cancela, simulação de queda de rede e P50/P95/P99 por etapa ao vivo.
+1. **Network dependency on the critical path:** Synchronous HTTP/RPC calls to a central server stall vehicle entry whenever connectivity degrades or upstream latency spikes.
+2. **Single-frame OCR false negatives:** Motion blur, glare, or oblique angles misread a single frame (e.g., `ABC1D28` instead of `ABC1D23`) and wrongly block authorized vehicles.
+3. **Garbage collection tail latency at 15–30 FPS:** Repeatedly allocating image buffers, float tensors, and intermediate strings per frame promotes objects to Gen2/LOH and introduces unpredictable P99 pauses.
+4. **Audit loss across power or network outages:** In-memory queues lose passage records and downstream sync events if the edge host restarts while disconnected.
 
 ---
 
-## 3. Visão Rápida do Fluxo
+## Architecture Overview
+
+GateSight runs as a **single-node edge process** with no external brokers or databases required at the barrier:
 
 ```mermaid
 flowchart LR
-    Cam["Câmera / Simulador"] --> Pre["Preprocess (ArrayPool/Span)"]
-    Pre --> Onnx["ONNX Runtime (Detect + OCR)"]
-    Onnx --> Norm["Mercosul Normalizer + Consenso Multi-Frame"]
-    Norm --> Policy["Policy Engine (L1 FrozenDictionary + Anti-Passback)"]
-    Policy --> Barrier["Atuador Cancela + SSE Console"]
-    Policy --> Wal["SQLite WAL (Passages + Outbox)"]
+    Cam["Camera / Synthetic Burst"] --> Ch["BoundedChannel (DropOldest)"]
+    Ch --> Pre["RgbToTensorPreprocessor (ArrayPool / Span)"]
+    Pre --> Inf["ONNX Runtime / Deterministic Engine"]
+    Inf --> Norm["MercosulPlateNormalizer (ReadOnlySpan)"]
+    Norm --> Cons["MultiFrameConsensusAggregator"]
+    Cons --> Dec["GateDecisionEngine (L1 FrozenDictionary + Anti-Passback)"]
+    Dec --> Bar["IBarrierActuator"]
+    Dec --> Wal["SQLite WAL (gate_passages + outbox_events)"]
     Wal --> Sync["OutboxSyncWorker (Backoff + Idempotency)"]
-    Sync -. "Opcional (quando online)" .-> ParkMesh["ParkMesh API / Sink Local"]
+    Sync -. "Optional when online" .-> Downstream["ParkMesh API / Local Sink"]
+```
+
+### Core Engineering Decisions
+
+- **Low-GC Hot Path (`Span<T>`, `stackalloc`, `ArrayPool<T>`):** Frame-to-NCHW tensor conversion uses pooled `float[]` buffers returned in `finally`; Non-Maximum Suppression runs in-place on `Span<Detection>` with `0 B` heap allocation; `MercosulPlateNormalizer` validates and corrects Brazilian **Mercosul (`LLLNLNN`)** and **Legacy (`LLLNNNN`)** plates over `ReadOnlySpan<char>` with `0 B` allocated on invalid/noisy reads.
+- **Multi-Frame Consensus & Anti-Passback:** Sliding temporal window (`450 ms`) with confidence-weighted voting, tie protection, high-confidence consecutive fast-track (`>= 0.97`), and per-`(GateId, Plate)` cooldown (`15 s`) to prevent duplicate barrier actuations.
+- **Lock-Free L1 Policy Cache:** Active authorization rules (`Authorized`, `Vip`, `Blacklisted`) are held in a `FrozenDictionary<string, PlatePolicy>` read via `Volatile.Read` (including zero-allocation `ReadOnlySpan<char>` lookups) and swapped atomically via `Interlocked.Exchange`.
+- **Embedded ONNX Runtime + Deterministic Synthetic Mode:** Supports pooled, pre-warmed `InferenceSession` pipelines (detector + CTC OCR) for local `.onnx` models, plus a zero-dependency synthetic plate renderer and deterministic ANPR engine that exercise the exact same preprocessing, NMS, consensus, decision, and persistence pipeline out of the box.
+- **Durable Offline-First Persistence (`SQLite WAL`):** Commits `gate_passages` and `outbox_events` inside a single SQLite `WAL` transaction (`synchronous=NORMAL`, `busy_timeout=3000`). `OutboxSyncWorker` drains events asynchronously with deterministic `Idempotency-Key`, exponential backoff with jitter, dead-letter handling, and immediate drain on reconnect.
+- **Optional `ParkMesh` Integration:** Operates fully standalone by default and can forward `VehicleAdmitted` outbox events to `POST /api/parking/allocations` on `ParkMesh` via configuration.
+
+---
+
+## Solution Layout
+
+```text
+GateSight.sln
+├── src/
+│   ├── GateSight.Domain/        # Zero-dependency domain core (plates, consensus, anti-passback, decisions)
+│   ├── GateSight.Application/   # Ports, BoundedChannel ingestion, processing pipeline, outbox sync
+│   ├── GateSight.Inference/     # ArrayPool preprocessor, Span NMS, CTC decoder, ONNX & synthetic engines
+│   ├── GateSight.Storage/       # Lock-free FrozenPolicyCache & SQLite WAL transactional store
+│   └── GateSight.Edge.Api/      # Edge host, background workers, Minimal APIs & SSE (Phase 3)
+└── tests/
+    ├── GateSight.UnitTests/         # Domain, inference primitives, retry policy, concurrent L1 swaps
+    ├── GateSight.IntegrationTests/  # End-to-end WAL durability, offline outage, restart recovery, 503 retries
+    └── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
 ```
 
 ---
 
-## 4. Índice de Documentação
+## Verified Hot-Path Benchmarks (Phase 1 Baseline)
 
-Toda a especificação de engenharia está organizada na pasta `docs/`:
+Measured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on **.NET 10.0.11 (X64 RyuJIT AVX2)** with **10,000 policies** loaded in `FrozenPolicyCache`. Full report in [docs/BENCHMARKS-PHASE1.md](docs/BENCHMARKS-PHASE1.md).
 
-| Documento | Conteúdo |
-| :--- | :--- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Arquitetura de borda, estrutura da `GateSight.sln`, dependências entre camadas, modelo de concorrência e *guardrails* contra overengineering. |
-| [docs/DOMAIN-AND-PIPELINE.md](docs/DOMAIN-AND-PIPELINE.md) | Regras de placas Mercosul/Antiga, tabela de correção posicional de OCR, algoritmo de consenso multi-frame, anti-passback e orçamento sub-50ms por etapa. |
-| [docs/STORAGE-AND-OFFLINE-SYNC.md](docs/STORAGE-AND-OFFLINE-SYNC.md) | Schema SQLite `WAL` completo, swap atômico do cache L1 (`FrozenDictionary`), `OutboxSyncWorker`, simulação de queda de rede e matriz de falhas. |
-| [docs/API-CONTRACTS-AND-INTEGRATION.md](docs/API-CONTRACTS-AND-INTEGRATION.md) | Contratos REST (Minimal APIs + RFC 9457), catálogo de eventos SSE, adaptador opcional para o `ParkMesh` e especificação do simulador visual `web/`. |
-| [docs/ADRS.md](docs/ADRS.md) | 7 Architectural Decision Records (`ADR-001` a `ADR-007`) com contexto, alternativas descartadas e trade-offs explícitos. |
-| [docs/ROADMAP-AND-TESTING.md](docs/ROADMAP-AND-TESTING.md) | Plano de execução em 3 fases, pacotes NuGet, estratégia de testes (unitários, integração, falhas e BenchmarkDotNet) e catálogo de métricas OpenTelemetry. |
+| Benchmark | Mean | Allocated |
+| :--- | ---: | ---: |
+| `Normalizer: Invalid noise` | 8.29 ns | 0 B |
+| `Normalizer: Invalid short` | 3.15 ns | 0 B |
+| `Normalizer: Valid Mercosul + OCR correction` | 23.48 ns | 40 B |
+| `Normalizer: Span TryNormalize` | 12.47 ns | 0 B |
+| `L1 FrozenPolicyCache lookup (10k policies, string hit)` | 4.65 ns | 0 B |
+| `L1 FrozenPolicyCache lookup (10k policies, Span hit)` | 11.46 ns | 0 B |
+| `Hot Path: Span Normalize + L1 Policy Lookup (10k policies)` | 22.05 ns | 0 B |
+| `GateDecisionEngine: Evaluate authorized plate` | 123.75 ns | 128 B |
+| `Consensus: 3-frame weighted quorum cycle` | 320.20 ns | 384 B |
 
 ---
 
-## 5. Como Começar a Implementação
+## Getting Started
 
-O projeto segue um roadmap enxuto de **3 fases incrementais** detalhado em [docs/ROADMAP-AND-TESTING.md](docs/ROADMAP-AND-TESTING.md):
+### Prerequisites
 
-1. **Fase 1 — Domínio Low-GC, Consenso & Benchmarks:** `GateSight.sln`, normalizador Mercosul (`ReadOnlySpan<char>`), consenso multi-frame, anti-passback, cache L1 `FrozenDictionary`, testes unitários e `BenchmarkDotNet`.
-2. **Fase 2 — Inferência ONNX Runtime + SQLite WAL Offline-First:** pipeline ONNX (*session pooling*, *warm-up*, `ArrayPool<T>`), gerador sintético determinístico, SQLite `WAL` + outbox local, `OutboxSyncWorker` e testes de integração com queda/recuperação de rede.
-3. **Fase 3 — Edge API, Simulador Visual (`web/`) & Integração Opcional `ParkMesh`:** Minimal APIs, stream SSE, console visual leve zero-build, adaptador `ParkMesh` e métricas OpenTelemetry/Prometheus.
+- [.NET 10 SDK](https://dotnet.microsoft.com/) (`10.0.x`)
+
+### Build & Test
+
+```bash
+dotnet build GateSight.sln
+dotnet test GateSight.sln
+```
+
+### Run Benchmarks
+
+```bash
+dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c Release -- --filter * --job short
+```
+
+---
+
+## Roadmap Status
+
+| Phase | Scope | Status |
+| :--- | :--- | :---: |
+| **Phase 1** | Solution foundation, `MercosulPlateNormalizer`, `MultiFrameConsensusAggregator`, `AntiPassbackGuard`, `FrozenPolicyCache`, `GateDecisionEngine`, unit tests, and BenchmarkDotNet baseline | Completed |
+| **Phase 2** | `RgbToTensorPreprocessor` (`ArrayPool`), `NonMaxSuppression` (`Span`), `CtcGreedyDecoder`, `OnnxAnprEngine`, synthetic generator/engine, `SqliteEdgeStore` (WAL), `GateProcessingPipeline`, `OutboxSyncWorker`, and offline/restart/503 integration tests | Completed |
+| **Phase 3** | Minimal APIs (RFC 9457), SSE event hub (`/api/gate/stream`), zero-build visual simulator (`web/`), `ParkMeshAllocationSyncTarget`, and OpenTelemetry/Prometheus (`/metrics`) | Next |
+
+---
+
+## Documentation
+
+| Document | Scope |
+| :--- | :--- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Edge topology, component boundaries, concurrency model, and non-goals. |
+| [docs/DOMAIN-AND-PIPELINE.md](docs/DOMAIN-AND-PIPELINE.md) | Mercosul/Legacy rules, positional OCR correction table, consensus algorithm, anti-passback, and sub-50ms stage budget. |
+| [docs/STORAGE-AND-OFFLINE-SYNC.md](docs/STORAGE-AND-OFFLINE-SYNC.md) | SQLite WAL pragmas and schema, atomic L1 cache swap, outbox retry policy, and failure matrix. |
+| [docs/API-CONTRACTS-AND-INTEGRATION.md](docs/API-CONTRACTS-AND-INTEGRATION.md) | REST contracts, SSE event catalog, `ParkMesh` adapter mapping, and visual console spec. |
+| [docs/ADRS.md](docs/ADRS.md) | Architectural Decision Records (`ADR-001` to `ADR-007`). |
+| [docs/ROADMAP-AND-TESTING.md](docs/ROADMAP-AND-TESTING.md) | 3-phase execution plan, test strategy, and OpenTelemetry metrics catalog. |
+| [docs/BENCHMARKS-PHASE1.md](docs/BENCHMARKS-PHASE1.md) | Measured BenchmarkDotNet latency and allocation report. |
