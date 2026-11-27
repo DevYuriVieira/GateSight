@@ -8,4 +8,9 @@
     <ProjectReference Include="..\GateSight.Application\GateSight.Application.csproj" />
     <ProjectReference Include="..\GateSight.Domain\GateSight.Domain.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
 </Project>
