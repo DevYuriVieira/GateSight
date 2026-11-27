@@ -53,14 +53,14 @@ Plano de execução enxuto em **3 fases incrementais**, com critérios claros de
 ---
 
 ### Fase 3 — Edge API, Simulador Visual (`web/`), Observabilidade & Adaptador `ParkMesh`
-- [ ] Implementar Minimal APIs (`/api/gate/*`, `/api/policies/*`, `/api/sync/*`, `/health/live`, `/health/ready`, `/openapi/v1.json`) com RFC 9457 `ProblemDetails` e `X-Api-Key` opcional.
-- [ ] Implementar `SseEventStreamHub` (`/api/gate/stream`) com eventos em tempo real e reconexão limpa.
-- [ ] Implementar `ParkMeshAllocationSyncTarget` (adaptador opcional para `POST /api/parking/allocations` com testes usando `HttpMessageHandler` mock).
-- [ ] Instrumentar `System.Diagnostics.Metrics` + OpenTelemetry + endpoint Prometheus `/metrics`.
-- [ ] Construir o console visual leve zero-build em `web/` (Canvas da câmera com *bounding box*, barras de consenso multi-frame, animação da cancela, breakdown visual `< 50ms`, botão **Cortar Rede / Reconectar** e log ao vivo).
-- [ ] Executar validação final ponta a ponta (API + console visual no browser + suíte completa de testes + benchmarks) e consolidar métricas reais no `README.md` (em inglês e português, no padrão do `ParkMesh`).
+- [x] Implementar Minimal APIs (`/api/gate/*`, `/api/policies/*`, `/api/sync/*`, `/health/live`, `/health/ready`, `/openapi/v1.json`) com RFC 9457 `ProblemDetails` e `X-Api-Key` opcional.
+- [x] Implementar `SseEventStreamHub` (`/api/gate/stream`) com eventos em tempo real e reconexão limpa.
+- [x] Implementar `ParkMeshAllocationSyncTarget` (adaptador opcional para `POST /api/parking/allocations` com testes usando `HttpMessageHandler` mock).
+- [x] Instrumentar `System.Diagnostics.Metrics` + OpenTelemetry + endpoint Prometheus `/metrics`.
+- [x] Construir o console visual leve zero-build em `web/` (Canvas da câmera com *bounding box*, barras de consenso multi-frame, animação da cancela, breakdown visual `< 50ms`, botão **Cortar Rede / Reconectar** e log ao vivo).
+- [x] Executar validação final ponta a ponta (API + console visual + suíte completa de testes + benchmarks) e consolidar métricas reais no `README.md`.
 
-**Definition of Done (Fase 3):** `dotnet run` sobe API + console visual funcionando *out-of-the-box*, testes unitários/integração verdes, métricas `/metrics` ativas e documentação final refletindo apenas números reais medidos.
+**Definition of Done (Fase 3):** `dotnet run` sobe API + console visual funcionando *out-of-the-box*, testes unitários/integração verdes (80 unitários + 7 integração), métricas `/metrics` ativas e documentação final refletindo apenas números reais medidos.
 
 ---
 

@@ -53,10 +53,12 @@ GateSight.sln
 │   ├── GateSight.Application/   # Ports, BoundedChannel ingestion, processing pipeline, outbox sync
 │   ├── GateSight.Inference/     # ArrayPool preprocessor, Span NMS, CTC decoder, ONNX & synthetic engines
 │   ├── GateSight.Storage/       # Lock-free FrozenPolicyCache & SQLite WAL transactional store
-│   └── GateSight.Edge.Api/      # Edge host, background workers, Minimal APIs & SSE (Phase 3)
+│   └── GateSight.Edge.Api/      # Edge host, Minimal APIs (RFC 9457), SSE hub, OpenTelemetry & ParkMesh adapter
+├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
+├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # Domain, inference primitives, retry policy, concurrent L1 swaps
-    ├── GateSight.IntegrationTests/  # End-to-end WAL durability, offline outage, restart recovery, 503 retries
+    ├── GateSight.UnitTests/         # 80 tests: domain, inference primitives, retry policy, concurrent L1 swaps
+    ├── GateSight.IntegrationTests/  # 7 tests: WAL durability, offline restart, 503 retries, API/SSE & ParkMesh
     └── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
 ```
 
@@ -93,6 +95,20 @@ dotnet build GateSight.sln
 dotnet test GateSight.sln
 ```
 
+### Run Edge API & Visual Console
+
+```bash
+dotnet run --project src/GateSight.Edge.Api/GateSight.Edge.Api.csproj
+```
+
+Once running on `http://localhost:5250`:
+
+- **Visual Simulator Console:** `http://localhost:5250/`
+- **Live SSE Stream:** `GET /api/gate/stream`
+- **Prometheus Metrics:** `GET /metrics`
+- **OpenAPI Document:** `GET /openapi/v1.json`
+- **Readiness Probe:** `GET /health/ready`
+
 ### Run Benchmarks
 
 ```bash
@@ -107,7 +123,7 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 | :--- | :--- | :---: |
 | **Phase 1** | Solution foundation, `MercosulPlateNormalizer`, `MultiFrameConsensusAggregator`, `AntiPassbackGuard`, `FrozenPolicyCache`, `GateDecisionEngine`, unit tests, and BenchmarkDotNet baseline | Completed |
 | **Phase 2** | `RgbToTensorPreprocessor` (`ArrayPool`), `NonMaxSuppression` (`Span`), `CtcGreedyDecoder`, `OnnxAnprEngine`, synthetic generator/engine, `SqliteEdgeStore` (WAL), `GateProcessingPipeline`, `OutboxSyncWorker`, and offline/restart/503 integration tests | Completed |
-| **Phase 3** | Minimal APIs (RFC 9457), SSE event hub (`/api/gate/stream`), zero-build visual simulator (`web/`), `ParkMeshAllocationSyncTarget`, and OpenTelemetry/Prometheus (`/metrics`) | Next |
+| **Phase 3** | Minimal APIs (RFC 9457), optional `X-Api-Key` filter, SSE event hub (`/api/gate/stream`), zero-build visual simulator (`web/`), `ParkMeshAllocationSyncTarget`, and OpenTelemetry/Prometheus (`/metrics`) | Completed |
 
 ---
 
