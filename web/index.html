@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GateSight — Edge ANPR Console</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>GateSight</h1>
+        <p class="subtitle">Offline-First Edge ANPR Engine (.NET 10)</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="providerPill" class="pill pill-neutral">PROVIDER: —</span>
+      <span id="ssePill" class="pill pill-warn">SSE: CONNECTING</span>
+      <span id="networkPill" class="pill pill-ok">NETWORK: ONLINE</span>
+      <a class="pill pill-link" href="/metrics" target="_blank">/metrics</a>
+      <a class="pill pill-link" href="/openapi/v1.json" target="_blank">/openapi</a>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card viewport-card">
+      <div class="card-header">
+        <h2>Camera Feed &amp; Barrier Actuator</h2>
+        <span id="barrierBadge" class="badge badge-closed">BARRIER CLOSED</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="gateCanvas" width="640" height="360"></canvas>
+      </div>
+      <div class="ocr-strip">
+        <div class="ocr-field">
+          <span class="label">Raw OCR</span>
+          <code id="rawOcrValue">—</code>
+        </div>
+        <div class="ocr-arrow">→</div>
+        <div class="ocr-field">
+          <span class="label">Normalized Plate</span>
+          <code id="normPlateValue">—</code>
+        </div>
+        <div class="ocr-field">
+          <span class="label">Format / Corrections</span>
+          <code id="formatValue">—</code>
+        </div>
+        <div class="ocr-field">
+          <span class="label">Confidence</span>
+          <code id="confidenceValue">—</code>
+        </div>
+      </div>
+    </section>
+
+    <section class="card controls-card">
+      <div class="card-header">
+        <h2>Multi-Frame Consensus &amp; Edge Controls</h2>
+        <span id="consensusBadge" class="badge badge-neutral">IDLE</span>
+      </div>
+
+      <div id="consensusBars" class="consensus-bars">
+        <p class="empty-hint">Trigger a vehicle simulation to observe live sliding-window voting.</p>
+      </div>
+
+      <div class="action-grid">
+        <button class="btn btn-ok" data-action="authorized">Authorized (ABC1D23)</button>
+        <button class="btn btn-danger" data-action="blacklisted">Blacklisted (BAD0X99)</button>
+        <button class="btn btn-primary" data-action="blurry">Blur + OCR Confusion</button>
+        <button class="btn btn-warn" data-action="antipassback">Anti-Passback (2x)</button>
+        <button class="btn btn-neutral" data-action="burst">Burst (10 Mixed)</button>
+        <button id="networkToggleBtn" class="btn btn-offline" data-action="toggle-network">Cut Network (Offline WAL)</button>
+      </div>
+
+      <div class="custom-sim">
+        <input id="customPlateInput" type="text" maxlength="8" placeholder="Custom plate (e.g. VIP9Z99)" />
+        <button id="customSimBtn" class="btn btn-neutral">Simulate</button>
+      </div>
+    </section>
+
+    <section class="card telemetry-card">
+      <div class="card-header">
+        <h2>Sub-50ms Latency Budget</h2>
+        <span id="lastLatencyBadge" class="badge badge-ok">0.00 ms</span>
+      </div>
+
+      <div class="kpi-row">
+        <div class="kpi">
+          <span class="label">P50</span>
+          <strong id="p50Val">0.00 ms</strong>
+        </div>
+        <div class="kpi">
+          <span class="label">P95</span>
+          <strong id="p95Val">0.00 ms</strong>
+        </div>
+        <div class="kpi">
+          <span class="label">P99</span>
+          <strong id="p99Val">0.00 ms</strong>
+        </div>
+        <div class="kpi">
+          <span class="label">OCR Saved</span>
+          <strong id="correctionsVal">0</strong>
+        </div>
+      </div>
+
+      <div class="budget-bar-wrap">
+        <div class="budget-scale">
+          <span>0 ms</span>
+          <span>25 ms</span>
+          <span>50 ms ceiling</span>
+        </div>
+        <div id="stageBar" class="stage-bar">
+          <div id="segPre" class="seg seg-pre" style="width:0%"></div>
+          <div id="segDet" class="seg seg-det" style="width:0%"></div>
+          <div id="segOcr" class="seg seg-ocr" style="width:0%"></div>
+          <div id="segDec" class="seg seg-dec" style="width:0%"></div>
+          <div id="segSql" class="seg seg-sql" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="legend-grid">
+        <span><i class="dot seg-pre"></i>Preprocess: <b id="avgPre">0.00</b> ms</span>
+        <span><i class="dot seg-det"></i>Detect: <b id="avgDet">0.00</b> ms</span>
+        <span><i class="dot seg-ocr"></i>OCR: <b id="avgOcr">0.00</b> ms</span>
+        <span><i class="dot seg-dec"></i>Decision: <b id="avgDec">0.00</b> ms</span>
+        <span><i class="dot seg-sql"></i>SQLite WAL: <b id="avgSql">0.00</b> ms</span>
+      </div>
+    </section>
+
+    <section class="card log-card">
+      <div class="card-header">
+        <h2>Offline-First SQLite WAL &amp; Passage Audit</h2>
+        <div class="outbox-counters">
+          <span class="counter counter-pending">Pending: <b id="outboxPending">0</b></span>
+          <span class="counter counter-sent">Sent: <b id="outboxSent">0</b></span>
+          <span class="counter counter-dlq">DLQ: <b id="outboxDlq">0</b></span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>Plate</th>
+              <th>Decision</th>
+              <th>Conf.</th>
+              <th>Mode</th>
+              <th>Latency</th>
+            </tr>
+          </thead>
+          <tbody id="passagesBody">
+            <tr><td colspan="6" class="empty-hint">No passages recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
