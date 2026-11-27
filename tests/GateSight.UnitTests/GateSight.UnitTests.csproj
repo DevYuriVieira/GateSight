@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\GateSight.Domain\GateSight.Domain.csproj" />
     <ProjectReference Include="..\..\src\GateSight.Application\GateSight.Application.csproj" />
+    <ProjectReference Include="..\..\src\GateSight.Inference\GateSight.Inference.csproj" />
     <ProjectReference Include="..\..\src\GateSight.Storage\GateSight.Storage.csproj" />
   </ItemGroup>
 

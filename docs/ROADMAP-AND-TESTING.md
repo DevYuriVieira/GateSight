@@ -36,13 +36,13 @@ Plano de execução enxuto em **3 fases incrementais**, com critérios claros de
 ---
 
 ### Fase 2 — Inferência ONNX Runtime + SQLite WAL Offline-First
-- [ ] Implementar `RgbToTensorPreprocessor` usando `ArrayPool<float>` e `Span<byte>` com devolução garantida em `finally`.
-- [ ] Implementar `NonMaxSuppression` em `Span<Detection>` e `CtcGreedyDecoder`.
-- [ ] Implementar `OnnxAnprEngine` (pool de `InferenceSession` + `OnnxWarmupHostedService`) e `SyntheticPlateFrameGenerator` + `DeterministicAnprEngine` (com injeção controlada de blur e confusão OCR).
-- [ ] Implementar `SqliteEdgeStore` com `PRAGMA journal_mode=WAL`, criação automática de schema (`plate_policies`, `gate_passages`, `outbox_events`) e escrita atômica `passage + outbox` na mesma transação.
-- [ ] Implementar `GateProcessingPipeline` com `BoundedChannel<FrameEnvelope>(DropOldest)` e medição individual por etapa via `Stopwatch.GetTimestamp()`.
-- [ ] Implementar `OutboxSyncWorker` com `NetworkFaultToggle`, backoff exponencial com jitter, `DeadLetter` e drenagem imediata ao reconectar.
-- [ ] Escrever **testes de integração** provando:
+- [x] Implementar `RgbToTensorPreprocessor` usando `ArrayPool<float>` e `Span<byte>` com devolução garantida em `finally`.
+- [x] Implementar `NonMaxSuppression` em `Span<Detection>` e `CtcGreedyDecoder`.
+- [x] Implementar `OnnxAnprEngine` (pool de `InferenceSession` + `OnnxWarmupHostedService`) e `SyntheticPlateFrameGenerator` + `DeterministicAnprEngine` (com injeção controlada de blur e confusão OCR).
+- [x] Implementar `SqliteEdgeStore` com `PRAGMA journal_mode=WAL`, criação automática de schema (`plate_policies`, `gate_passages`, `outbox_events`) e escrita atômica `passage + outbox` na mesma transação.
+- [x] Implementar `GateProcessingPipeline` com `BoundedChannel<FrameEnvelope>(DropOldest)` e medição individual por etapa via `Stopwatch.GetTimestamp()`.
+- [x] Implementar `OutboxSyncWorker` com `NetworkFaultToggle`, backoff exponencial com jitter, `DeadLetter` e drenagem imediata ao reconectar.
+- [x] Escrever **testes de integração** provando:
   1. Pipeline completo gerando decisão + persistência WAL + outbox `Sent`;
   2. Corte de rede (`offline = true`): cancela continua abrindo, eventos ficam `Pending` em disco;
   3. Reinício do store (nova instância apontando para o mesmo `.db`) + reconexão: 100% dos eventos drenados sem duplicidade;
