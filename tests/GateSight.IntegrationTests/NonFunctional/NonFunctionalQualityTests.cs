@@ -187,9 +187,15 @@ public sealed class NonFunctionalQualityTests : IDisposable
 
         var appJs = await (await client.GetAsync("/app.js")).Content.ReadAsStringAsync();
         Assert.Contains("function escapeHtml", appJs);
+        Assert.Contains("fetch('/api/gate/stream'", appJs);
         Assert.DoesNotContain("${p.ownerLabel ||", appJs);
+        Assert.DoesNotContain("new EventSource", appJs);
+        Assert.DoesNotContain("api_key=", appJs);
 
-        using var zeroTrustFactory = CreateFactory(apiKey: "zt-key-77", protectReadEndpoints: true);
+        using var zeroTrustFactory = CreateFactory(
+            apiKey: "zt-key-77",
+            protectReadEndpoints: true,
+            dbPath: Path.Combine(_tempDir, "nfr-zt.db"));
         using var ztClient = zeroTrustFactory.CreateClient();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/state")).StatusCode);
@@ -198,14 +204,44 @@ public sealed class NonFunctionalQualityTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/sync/outbox")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/stream")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/policies?api_key=zt-key-77")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/stream?api_key=zt-key-77")).StatusCode);
 
         using var ztAuthReq = new HttpRequestMessage(HttpMethod.Get, "/api/policies");
         ztAuthReq.Headers.Add("X-Api-Key", "zt-key-77");
         Assert.Equal(HttpStatusCode.OK, (await ztClient.SendAsync(ztAuthReq)).StatusCode);
 
         using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        using var sseAuthRes = await ztClient.GetAsync("/api/gate/stream?api_key=zt-key-77", HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+        using var sseReq = new HttpRequestMessage(HttpMethod.Get, "/api/gate/stream");
+        sseReq.Headers.Add("X-Api-Key", "zt-key-77");
+        using var sseAuthRes = await ztClient.SendAsync(sseReq, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
         Assert.Equal(HttpStatusCode.OK, sseAuthRes.StatusCode);
+
+        var oversizedPayload = new string('B', 600 * 1024);
+        using var payloadReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/ABC1D23")
+        {
+            Content = new StringContent(
+                $"{{\"accessRule\":\"Authorized\",\"ownerLabel\":\"{oversizedPayload}\"}}",
+                global::System.Text.Encoding.UTF8,
+                "application/json")
+        };
+        payloadReq.Headers.Add("X-Api-Key", "prod-edge-key-99");
+        var payloadRes = await client.SendAsync(payloadReq);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, payloadRes.StatusCode);
+        Assert.Equal("application/problem+json", payloadRes.Content.Headers.ContentType?.MediaType);
+
+        using var rlFactory = CreateFactory(
+            dbPath: Path.Combine(_tempDir, "nfr-ratelimit.db"),
+            rateLimitPermitLimit: 2,
+            rateLimitWindowSeconds: 60);
+        using var rlClient = rlFactory.CreateClient();
+        Assert.Equal(HttpStatusCode.OK, (await rlClient.GetAsync("/api/policies")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await rlClient.GetAsync("/api/policies")).StatusCode);
+        var throttled = await rlClient.GetAsync("/api/policies");
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+        Assert.Equal("application/problem+json", throttled.Content.Headers.ContentType?.MediaType);
+        Assert.True(throttled.Headers.Contains("Retry-After"));
+        Assert.Equal(HttpStatusCode.OK, (await rlClient.GetAsync("/health/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await rlClient.GetAsync("/metrics")).StatusCode);
 
         using var sqliReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/'; DROP TABLE plate_policies; --")
         {
@@ -250,18 +286,25 @@ public sealed class NonFunctionalQualityTests : IDisposable
         Assert.DoesNotContain("_ms_milliseconds_bucket", body);
     }
 
-    private WebApplicationFactory<Program> CreateFactory(string? apiKey = null, bool protectReadEndpoints = false) =>
+    private WebApplicationFactory<Program> CreateFactory(
+        string? apiKey = null,
+        bool protectReadEndpoints = false,
+        string? dbPath = null,
+        int rateLimitPermitLimit = 300,
+        int rateLimitWindowSeconds = 1) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["Storage:DatabasePath"] = _dbPath,
+                    ["Storage:DatabasePath"] = dbPath ?? _dbPath,
                     ["Storage:SeedDemoPolicies"] = "true",
                     ["Sync:PollIntervalMs"] = "100",
                     ["Security:ApiKey"] = apiKey ?? string.Empty,
-                    ["Security:ProtectReadEndpoints"] = protectReadEndpoints.ToString()
+                    ["Security:ProtectReadEndpoints"] = protectReadEndpoints.ToString(),
+                    ["Security:RateLimitPermitLimit"] = rateLimitPermitLimit.ToString(),
+                    ["Security:RateLimitWindowSeconds"] = rateLimitWindowSeconds.ToString()
                 });
             });
         });

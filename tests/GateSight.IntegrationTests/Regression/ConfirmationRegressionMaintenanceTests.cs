@@ -395,6 +395,47 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, closedEnqueue.StatusCode);
     }
 
+    [Fact]
+    [Trait("TestType", "Regression")]
+    [Trait("TestTechnique", "WhiteBox")]
+    public async Task REG05_SingleProcessDbLockAndAtomicOutboxLeaseClaim_PreventSplitBrainAndDuplicateClaims()
+    {
+        var lockDbPath = Path.Combine(_tempDir, "single-process.db");
+        using (var primaryStore = new SqliteEdgeStore(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = lockDbPath })))
+        {
+            await primaryStore.InitializeAsync();
+
+            using var competingStore = new SqliteEdgeStore(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = lockDbPath }));
+            await Assert.ThrowsAsync<IOException>(() => competingStore.InitializeAsync());
+        }
+
+        using (var reopenedStore = new SqliteEdgeStore(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = lockDbPath })))
+        {
+            await reopenedStore.InitializeAsync();
+
+            var now = new DateTimeOffset(2026, 11, 28, 18, 20, 0, TimeSpan.Zero);
+            for (var i = 0; i < 2; i++)
+            {
+                var passageId = Guid.CreateVersion7(now.AddMilliseconds(i));
+                var eventId = Guid.CreateVersion7(now.AddMilliseconds(i));
+                await reopenedStore.RecordPassageAndOutboxAsync(
+                    new GatePassageRecord(passageId, "GATE-LSE", "ABC1D23", PlateFormat.Mercosul, VehicleType.EV, DecisionOutcome.Allow, 0.95, 3, false, default, now),
+                    new OutboxMessage(eventId, $"GATE-LSE:{passageId:D}", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, now, null, now, null));
+            }
+
+            var claimTasks = await Task.WhenAll(
+                reopenedStore.GetDueOutboxMessagesAsync(now, 20),
+                reopenedStore.GetDueOutboxMessagesAsync(now, 20));
+
+            Assert.Equal(2, claimTasks[0].Count + claimTasks[1].Count);
+            Assert.Empty(claimTasks[0].Select(m => m.EventId).Intersect(claimTasks[1].Select(m => m.EventId)));
+
+            Assert.Empty(await reopenedStore.GetDueOutboxMessagesAsync(now.AddSeconds(5), 20));
+            var expiredLease = await reopenedStore.GetDueOutboxMessagesAsync(now.AddSeconds(31), 20);
+            Assert.Equal(2, expiredLease.Count);
+        }
+    }
+
     private SqliteEdgeStore CreateStore() =>
         new(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = _dbPath }));
 

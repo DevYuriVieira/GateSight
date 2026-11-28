@@ -111,3 +111,16 @@ Record of core engineering decisions in GateSight, including context, rejected a
   3. Serialize L2 SQLite policy writes with L1 `FrozenPolicyCache` swaps through `PolicySyncGate` while keeping hot-path L1 reads 100% lock-free, and provide `Security:ProtectReadEndpoints` for Zero-Trust/LGPD deployments.
 - **Consequences:**
   - (+) Eliminates LOH allocations on raw frame ingestion and synthetic bursts, guarantees strict L2↔L1 policy linearizability, and supports both commercial fail-open and high-security audit-first deployments via configuration.
+
+---
+
+## ADR-010: Header-Only Fetch SSE, Granular Request/Rate Limits, and Single-Process DB Lock + Lease Claim
+
+- **Status:** Accepted
+- **Context:** Browser `EventSource` cannot send custom authentication headers (previously forcing `?api_key=` in query strings), unrestricted HTTP bodies risk Kestrel/JSON parser amplification prior to domain checks, and SQLite WAL requires single-process ownership plus non-overlapping outbox batch claims.
+- **Decision:**
+  1. Replace browser `EventSource` with a `fetch` + `ReadableStream` SSE client (`web/app.js`) that passes `X-Api-Key` exclusively via HTTP headers, and remove all query-string secret parsing from `ReadApiKeyEndpointFilter`.
+  2. Enforce granular per-route `MaxRequestBodySize` caps (`512 KB` default JSON, `2 MB` bulk policy sync, `16 MB` raw frame ingestion -> RFC 9457 `413 Payload Too Large`) and a `TokenBucketRateLimiter` (`429 Too Many Requests` + `Retry-After`) while exempting `/health/*` and `/metrics`.
+  3. Acquire an exclusive OS file lock (`<db>.lock` with `FileShare.None`) during `SqliteEdgeStore.InitializeAsync` to prevent accidental multi-process split-brain, and claim due `outbox_events` atomically via `next_attempt_utc` lease updates inside a WAL transaction.
+- **Consequences:**
+  - (+) Zero credentials in URLs/logs, deterministic ingress protection at the edge host without mandatory external proxy dependencies, OS-enforced single-node SQLite safety, and lease-protected outbox polling.

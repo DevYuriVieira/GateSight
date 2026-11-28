@@ -6,7 +6,7 @@ Specification of local durability, atomic transactional outbox persistence, lock
 
 ## 1. Disk-Backed SQLite `WAL` Configuration
 
-GateSight persists local state to disk (`data/gatesight-edge.db` by default). During schema initialization (`SqliteConnectionFactory` + `SchemaInitializer`), the database is placed in Write-Ahead Logging mode once, and a dedicated serialized writer connection handles mutations under `SemaphoreSlim(1, 1)` while concurrent readers open lightweight WAL connections:
+GateSight persists local state to disk (`data/gatesight-edge.db` by default). During schema initialization (`SqliteConnectionFactory` + `SchemaInitializer`), `SqliteEdgeStore` acquires an exclusive OS process lock (`<db>.lock` via `FileShare.None`) to prevent split-brain access, places the database in Write-Ahead Logging mode once, and serializes mutations through a dedicated writer connection under `SemaphoreSlim(1, 1)` while concurrent readers open lightweight WAL connections:
 
 ```sql
 PRAGMA journal_mode = WAL;

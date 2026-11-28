@@ -293,7 +293,9 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         var simJson = await simRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Allow", simJson.GetProperty("decision").GetString());
 
-        using var authFactory = CreateFactory(apiKey: "bulk-secret");
+        using var authFactory = CreateFactory(
+            apiKey: "bulk-secret",
+            dbPath: Path.Combine(_tempDir, "edge-api-bulk-auth.db"));
         using var authClient = authFactory.CreateClient();
         var unauth = await authClient.PostAsJsonAsync("/api/policies/bulk", new
         {
@@ -302,14 +304,14 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, unauth.StatusCode);
     }
 
-    private WebApplicationFactory<Program> CreateFactory(string? apiKey = null) =>
+    private WebApplicationFactory<Program> CreateFactory(string? apiKey = null, string? dbPath = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["Storage:DatabasePath"] = _dbPath,
+                    ["Storage:DatabasePath"] = dbPath ?? _dbPath,
                     ["Storage:SeedDemoPolicies"] = "true",
                     ["Sync:PollIntervalMs"] = "100",
                     ["Security:ApiKey"] = apiKey ?? string.Empty
