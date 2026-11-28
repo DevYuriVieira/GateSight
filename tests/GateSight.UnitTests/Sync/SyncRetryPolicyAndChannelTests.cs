@@ -5,6 +5,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Sync;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "WhiteBox")]
 public sealed class SyncRetryPolicyAndChannelTests
 {
     [Fact]

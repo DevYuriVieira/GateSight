@@ -4,6 +4,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Storage;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "WhiteBox")]
 public sealed class FrozenPolicyCacheTests
 {
     [Fact]

@@ -8,6 +8,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Decisions;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "BlackBox")]
 public sealed class GateDecisionEngineTests
 {
     [Fact]

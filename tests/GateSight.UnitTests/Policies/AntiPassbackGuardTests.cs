@@ -4,6 +4,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Policies;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "BlackBox")]
 public sealed class AntiPassbackGuardTests
 {
     [Fact]

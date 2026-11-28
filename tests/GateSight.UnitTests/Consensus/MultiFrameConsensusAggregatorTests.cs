@@ -5,6 +5,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Consensus;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "BlackBox")]
 public sealed class MultiFrameConsensusAggregatorTests
 {
     [Fact]

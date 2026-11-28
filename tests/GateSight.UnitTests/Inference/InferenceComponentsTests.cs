@@ -7,6 +7,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Inference;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "WhiteBox")]
 public sealed class InferenceComponentsTests
 {
     [Fact]

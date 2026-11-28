@@ -3,6 +3,9 @@ using Xunit;
 
 namespace GateSight.UnitTests.Plates;
 
+[Trait("TestLevel", "Unit")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "BlackBox")]
 public sealed class MercosulPlateNormalizerTests
 {
     [Theory]
