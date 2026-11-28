@@ -123,13 +123,15 @@ builder.Services.AddSingleton(sp =>
         capacity: sp.GetRequiredService<IConfiguration>().GetValue("Pipeline:ChannelCapacity", 16),
         metrics: sp.GetRequiredService<PipelineMetrics>()));
 
-builder.Services.AddHttpClient<ParkMeshAllocationSyncTarget>();
+builder.Services.AddHttpClient(ParkMeshAllocationSyncTarget.HttpClientName);
 builder.Services.AddSingleton<LocalSinkTarget>();
 builder.Services.AddSingleton<ISyncTarget>(sp =>
 {
     var targetMode = sp.GetRequiredService<IConfiguration>().GetValue("Sync:Target", "LocalSink");
     return string.Equals(targetMode, "ParkMesh", StringComparison.OrdinalIgnoreCase)
-        ? sp.GetRequiredService<ParkMeshAllocationSyncTarget>()
+        ? new ParkMeshAllocationSyncTarget(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<ParkMeshSyncOptions>())
         : sp.GetRequiredService<LocalSinkTarget>();
 });
 

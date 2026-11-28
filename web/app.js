@@ -6,6 +6,49 @@ const el = (id) => document.getElementById(id);
 let isOffline = false;
 const recentPassages = [];
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+const apiKeyInput = el('apiKeyInput');
+if (apiKeyInput) {
+  apiKeyInput.value = sessionStorage.getItem('gatesight_api_key') || '';
+  apiKeyInput.addEventListener('input', () => {
+    sessionStorage.setItem('gatesight_api_key', apiKeyInput.value.trim());
+  });
+}
+
+function buildHeaders(includeJson = false) {
+  const headers = {};
+  if (includeJson) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const key = apiKeyInput?.value.trim();
+  if (key) {
+    headers['X-Api-Key'] = key;
+  }
+  return headers;
+}
+
+async function reportIfFailed(res, errorElementId = 'actionError') {
+  const errEl = el(errorElementId);
+  if (res.ok) {
+    if (errEl) errEl.hidden = true;
+    return true;
+  }
+  const problem = await res.json().catch(() => null);
+  if (errEl) {
+    errEl.textContent = problem?.detail || `Request failed (HTTP ${res.status})`;
+    errEl.hidden = false;
+  }
+  return false;
+}
+
 async function loadInitialState() {
   const res = await fetch('/api/gate/state');
   if (!res.ok) return;
@@ -83,9 +126,9 @@ function connectSse() {
         const pct = Math.min(100, (c.weightedScore / 2.4) * 100);
         return `
           <div class="cand-row">
-            <strong>${c.plate}</strong>
+            <strong>${escapeHtml(c.plate)}</strong>
             <div class="cand-track"><div class="cand-fill" style="width:${pct.toFixed(1)}%"></div></div>
-            <span>${c.votes} votes • ${c.weightedScore.toFixed(2)}</span>
+            <span>${Number(c.votes) || 0} votes • ${Number(c.weightedScore || 0).toFixed(2)}</span>
           </div>`;
       })
       .join('');
@@ -198,9 +241,9 @@ function renderPassagesTable() {
           : 'tag-deny';
       return `
         <tr>
-          <td>${ts}</td>
-          <td><strong>${p.plate}</strong></td>
-          <td class="${cls}">${p.decision}</td>
+          <td>${escapeHtml(ts)}</td>
+          <td><strong>${escapeHtml(p.plate)}</strong></td>
+          <td class="${cls}">${escapeHtml(p.decision)}</td>
           <td>${((p.confidence ?? 0) * 100).toFixed(1)}%</td>
           <td>${p.offlineMode ? 'OFFLINE WAL' : 'ONLINE'}</td>
           <td>${(p.latencyMs ?? 0).toFixed(2)} ms</td>
@@ -210,11 +253,12 @@ function renderPassagesTable() {
 }
 
 async function simulateVehicle(payload) {
-  await fetch('/api/gate/simulate/vehicle', {
+  const res = await fetch('/api/gate/simulate/vehicle', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildHeaders(true),
     body: JSON.stringify(payload)
   });
+  await reportIfFailed(res);
 }
 
 document.querySelectorAll('[data-action]').forEach((button) => {
@@ -238,25 +282,28 @@ document.querySelectorAll('[data-action]').forEach((button) => {
         await simulateVehicle({ gateId: 'GATE-N1', plate: 'VIP9Z99', frameCount: 3 });
         await simulateVehicle({ gateId: 'GATE-N1', plate: 'VIP9Z99', frameCount: 3 });
       } else if (action === 'burst') {
-        await fetch('/api/gate/simulate/burst', {
+        const res = await fetch('/api/gate/simulate/burst', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildHeaders(true),
           body: JSON.stringify({ gateId: 'GATE-N1', vehicleCount: 10, includeImageDataUrl: true })
         });
+        await reportIfFailed(res);
       } else if (action === 'async-channel') {
         for (let i = 0; i < 3; i++) {
-          await fetch('/api/gate/frames/async', {
+          const res = await fetch('/api/gate/frames/async', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: buildHeaders(true),
             body: JSON.stringify({ gateId: 'GATE-N1', plateHint: 'ABC1D23', includeImageDataUrl: true })
           });
+          if (!(await reportIfFailed(res))) break;
         }
       } else if (action === 'toggle-network') {
-        await fetch('/api/sync/network-mode', {
+        const res = await fetch('/api/sync/network-mode', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildHeaders(true),
           body: JSON.stringify({ offline: !isOffline })
         });
+        await reportIfFailed(res);
       }
     } finally {
       button.disabled = false;
@@ -286,14 +333,16 @@ async function loadPolicies() {
   tbody.innerHTML = items
     .map((p) => {
       const cls = p.accessRule === 'Blacklisted' ? 'tag-deny' : 'tag-allow';
+      const safePlate = escapeHtml(p.plate);
+      const safeOwner = p.ownerLabel ? escapeHtml(p.ownerLabel) : '—';
       return `
         <tr>
-          <td><strong>${p.plate}</strong></td>
-          <td class="${cls}">${p.accessRule}</td>
-          <td>${p.vehicleType}</td>
-          <td>${p.ownerLabel || '—'}</td>
-          <td>v${p.version}</td>
-          <td><button class="btn btn-danger btn-xs" data-remove-plate="${p.plate}">Remove</button></td>
+          <td><strong>${safePlate}</strong></td>
+          <td class="${cls}">${escapeHtml(p.accessRule)}</td>
+          <td>${escapeHtml(p.vehicleType)}</td>
+          <td>${safeOwner}</td>
+          <td>v${Number(p.version) || 1}</td>
+          <td><button class="btn btn-danger btn-xs" data-remove-plate="${safePlate}">Remove</button></td>
         </tr>`;
     })
     .join('');
@@ -301,8 +350,13 @@ async function loadPolicies() {
   tbody.querySelectorAll('[data-remove-plate]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const plate = btn.dataset.removePlate;
-      await fetch(`/api/policies/${encodeURIComponent(plate)}`, { method: 'DELETE' });
-      await loadPolicies();
+      const delRes = await fetch(`/api/policies/${encodeURIComponent(plate)}`, {
+        method: 'DELETE',
+        headers: buildHeaders(false)
+      });
+      if (await reportIfFailed(delRes, 'policyError')) {
+        await loadPolicies();
+      }
     });
   });
 }
@@ -317,7 +371,7 @@ el('policyForm').addEventListener('submit', async (ev) => {
 
   const res = await fetch(`/api/policies/${encodeURIComponent(plate)}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildHeaders(true),
     body: JSON.stringify({
       accessRule: el('policyRuleSelect').value,
       vehicleType: el('policyVehicleSelect').value,

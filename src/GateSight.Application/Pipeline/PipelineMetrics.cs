@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using GateSight.Domain.Decisions;
@@ -32,6 +33,7 @@ public sealed class PipelineMetrics : IDisposable
     public const string MeterName = "GateSight.Metrics";
 
     private const int RollingCapacity = 256;
+    private const int MaxDistinctGateLabels = 64;
 
     private readonly Meter _meter;
     private readonly Histogram<double> _stageDurationMs;
@@ -40,6 +42,7 @@ public sealed class PipelineMetrics : IDisposable
     private readonly Counter<long> _framesDroppedTotal;
     private readonly Counter<long> _ocrCorrectionsTotal;
     private readonly Counter<long> _syncAttemptsTotal;
+    private readonly ConcurrentDictionary<string, string> _knownGateLabels = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Lock _rollingLock = new();
     private readonly double[] _totalSamples = new double[RollingCapacity];
@@ -63,13 +66,11 @@ public sealed class PipelineMetrics : IDisposable
 
         _stageDurationMs = _meter.CreateHistogram<double>(
             "gatesight.pipeline.stage_duration_ms",
-            unit: "ms",
-            description: "Latency per edge pipeline stage.");
+            description: "Latency per edge pipeline stage in milliseconds.");
 
         _totalDurationMs = _meter.CreateHistogram<double>(
             "gatesight.pipeline.total_duration_ms",
-            unit: "ms",
-            description: "End-to-end edge processing latency.");
+            description: "End-to-end edge processing latency in milliseconds.");
 
         _decisionsTotal = _meter.CreateCounter<long>(
             "gatesight.decisions.total",
@@ -135,9 +136,10 @@ public sealed class PipelineMetrics : IDisposable
         if (outcome.Decision is not null)
         {
             var d = outcome.Decision;
+            var gateLabel = ResolveBoundedGateLabel(d.GateId);
             _decisionsTotal.Add(
                 1,
-                new KeyValuePair<string, object?>("gate_id", d.GateId),
+                new KeyValuePair<string, object?>("gate_id", gateLabel),
                 new KeyValuePair<string, object?>("outcome", d.Outcome.ToString()),
                 new KeyValuePair<string, object?>("offline_mode", outcome.OfflineMode ? "true" : "false"));
 
@@ -247,6 +249,22 @@ public sealed class PipelineMetrics : IDisposable
             DroppedBackpressure: Volatile.Read(ref _droppedBackpressure),
             DroppedLowConfidence: Volatile.Read(ref _droppedLowConfidence),
             DroppedInvalid: Volatile.Read(ref _droppedInvalid));
+    }
+
+    private string ResolveBoundedGateLabel(string gateId)
+    {
+        if (_knownGateLabels.TryGetValue(gateId, out var existing))
+        {
+            return existing;
+        }
+
+        if (_knownGateLabels.Count >= MaxDistinctGateLabels)
+        {
+            return "other";
+        }
+
+        var normalized = gateId.Trim().ToUpperInvariant();
+        return _knownGateLabels.GetOrAdd(gateId, normalized);
     }
 
     private static double Percentile(double[] sorted, double p)

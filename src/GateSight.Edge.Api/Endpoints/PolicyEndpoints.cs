@@ -22,6 +22,7 @@ public sealed record BulkUpsertPoliciesRequest(IReadOnlyList<BulkPolicyItem> Ite
 public static class PolicyEndpoints
 {
     private const int MaxBulkBatchSize = 5000;
+    private const int MaxOwnerLabelLength = 128;
 
     public static IEndpointRouteBuilder MapPolicyEndpoints(this IEndpointRouteBuilder app)
     {
@@ -107,6 +108,16 @@ public static class PolicyEndpoints
                         extensions: new Dictionary<string, object?> { ["traceId"] = httpContext.TraceIdentifier });
                 }
 
+                if (item.OwnerLabel is { Length: > MaxOwnerLabelLength })
+                {
+                    return Results.Problem(
+                        title: "Invalid Owner Label",
+                        detail: $"Item[{i}] OwnerLabel cannot exceed {MaxOwnerLabelLength} characters.",
+                        statusCode: StatusCodes.Status400BadRequest,
+                        type: "https://gatesight.edge/errors/invalid-owner-label",
+                        extensions: new Dictionary<string, object?> { ["traceId"] = httpContext.TraceIdentifier });
+                }
+
                 var existingVersion = policyCache.TryGetPolicy(normalized.NormalizedPlate, out var existing)
                     ? existing.Version + 1
                     : 1;
@@ -175,9 +186,15 @@ public static class PolicyEndpoints
                     extensions: new Dictionary<string, object?> { ["traceId"] = httpContext.TraceIdentifier });
             }
 
-            var existingVersion = policyCache.TryGetPolicy(normalized.NormalizedPlate, out var existing)
-                ? existing.Version + 1
-                : 1;
+            if (request.OwnerLabel is { Length: > MaxOwnerLabelLength })
+            {
+                return Results.Problem(
+                    title: "Invalid Owner Label",
+                    detail: $"OwnerLabel cannot exceed {MaxOwnerLabelLength} characters.",
+                    statusCode: StatusCodes.Status400BadRequest,
+                    type: "https://gatesight.edge/errors/invalid-owner-label",
+                    extensions: new Dictionary<string, object?> { ["traceId"] = httpContext.TraceIdentifier });
+            }
 
             var policy = new PlatePolicy(
                 Plate: normalized.NormalizedPlate,
@@ -185,20 +202,20 @@ public static class PolicyEndpoints
                 VehicleType: vehicleType,
                 OwnerLabel: request.OwnerLabel,
                 ValidUntilUtc: request.ValidUntilUtc,
-                Version: existingVersion,
+                Version: 1,
                 UpdatedAtUtc: timeProvider.GetUtcNow());
 
-            await storage.UpsertPolicyAsync(policy, cancellationToken).ConfigureAwait(false);
-            policyCache.Upsert(policy);
+            var persisted = await storage.UpsertPolicyAsync(policy, cancellationToken).ConfigureAwait(false);
+            policyCache.Upsert(persisted);
 
             return Results.Ok(new
             {
-                plate = policy.Plate,
-                accessRule = policy.AccessRule.ToString(),
-                vehicleType = policy.VehicleType.ToString(),
-                ownerLabel = policy.OwnerLabel,
-                validUntilUtc = policy.ValidUntilUtc,
-                version = policy.Version,
+                plate = persisted.Plate,
+                accessRule = persisted.AccessRule.ToString(),
+                vehicleType = persisted.VehicleType.ToString(),
+                ownerLabel = persisted.OwnerLabel,
+                validUntilUtc = persisted.ValidUntilUtc,
+                version = persisted.Version,
                 snapshotVersion = policyCache.SnapshotVersion
             });
         }).AddEndpointFilter<ApiKeyEndpointFilter>();
@@ -210,7 +227,11 @@ public static class PolicyEndpoints
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
         {
-            var key = plate.Trim().ToUpperInvariant().Replace("-", string.Empty);
+            var normalized = MercosulPlateNormalizer.Normalize(plate.AsSpan(), rawConfidence: 1.0, maxCorrections: 0);
+            var key = normalized.IsValid && normalized.NormalizedPlate is not null
+                ? normalized.NormalizedPlate
+                : plate.Trim().ToUpperInvariant().Replace("-", string.Empty);
+
             var deleted = await storage.DeletePolicyAsync(key, cancellationToken).ConfigureAwait(false);
             var removedCache = policyCache.Remove(key);
 

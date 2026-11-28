@@ -35,14 +35,17 @@ public sealed record SimulateBurstRequest(
 
 public static class GateEndpoints
 {
+    private const int MaxFrameDimension = 4096;
+    private const int MaxGateIdLength = 64;
+
     public static IEndpointRouteBuilder MapGateEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/gate").WithTags("Gate");
 
-        group.MapPost("/frames", HandleSubmitFrameAsync);
-        group.MapPost("/frames/async", HandleEnqueueFrameAsync);
-        group.MapPost("/simulate/vehicle", HandleSimulateVehicleAsync);
-        group.MapPost("/simulate/burst", HandleSimulateBurstAsync);
+        group.MapPost("/frames", HandleSubmitFrameAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
+        group.MapPost("/frames/async", HandleEnqueueFrameAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
+        group.MapPost("/simulate/vehicle", HandleSimulateVehicleAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
+        group.MapPost("/simulate/burst", HandleSimulateBurstAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
         group.MapGet("/state", HandleGetStateAsync);
         group.MapGet("/passages", HandleGetPassagesAsync);
         group.MapGet("/stream", HandleSseStreamAsync);
@@ -58,54 +61,17 @@ public static class GateEndpoints
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        var gateId = string.IsNullOrWhiteSpace(request.GateId) ? "GATE-N1" : request.GateId.Trim();
-        FrameEnvelope frame;
-
-        if (!string.IsNullOrWhiteSpace(request.Rgb24Base64))
+        if (!TryResolveGateId(request.GateId, out var gateId, out var gateError))
         {
-            byte[] pixels;
-            try
-            {
-                pixels = Convert.FromBase64String(request.Rgb24Base64);
-            }
-            catch (FormatException)
-            {
-                return Problem400(httpContext, "Invalid base64 payload in rgb24Base64.");
-            }
-
-            var width = request.Width ?? SyntheticPlateFrameGenerator.DefaultWidth;
-            var height = request.Height ?? SyntheticPlateFrameGenerator.DefaultHeight;
-            if (width <= 0 || height <= 0 || pixels.Length < width * height * 3)
-            {
-                return Problem400(httpContext, $"RGB24 buffer size mismatch for dimensions {width}x{height}.");
-            }
-
-            frame = new FrameEnvelope(
-                gateId,
-                pixels,
-                width,
-                height,
-                timeProvider.GetUtcNow(),
-                SyntheticHintPlate: request.PlateHint,
-                InjectBlur: request.InjectBlur,
-                InjectOcrConfusion: request.InjectOcrConfusion);
-        }
-        else if (!string.IsNullOrWhiteSpace(request.PlateHint))
-        {
-            frame = generator.GenerateFrame(
-                gateId,
-                request.PlateHint,
-                timeProvider.GetUtcNow(),
-                injectBlur: request.InjectBlur,
-                injectOcrConfusion: request.InjectOcrConfusion,
-                includeImageDataUrl: request.IncludeImageDataUrl);
-        }
-        else
-        {
-            return Problem400(httpContext, "Provide either rgb24Base64 or plateHint.");
+            return Problem400(httpContext, gateError!);
         }
 
-        var outcome = await orchestrator.ProcessSingleFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+        if (!TryBuildFrameEnvelope(request, gateId, generator, timeProvider, out var frame, out var frameError))
+        {
+            return Problem400(httpContext, frameError!);
+        }
+
+        var outcome = await orchestrator.ProcessSingleFrameAsync(frame!, cancellationToken).ConfigureAwait(false);
         return Results.Ok(MapFrameResponse(outcome));
     }
 
@@ -116,8 +82,35 @@ public static class GateEndpoints
         TimeProvider timeProvider,
         HttpContext httpContext)
     {
-        var gateId = string.IsNullOrWhiteSpace(request.GateId) ? "GATE-N1" : request.GateId.Trim();
-        FrameEnvelope frame;
+        if (!TryResolveGateId(request.GateId, out var gateId, out var gateError))
+        {
+            return Problem400(httpContext, gateError!);
+        }
+
+        if (!TryBuildFrameEnvelope(request, gateId, generator, timeProvider, out var frame, out var frameError))
+        {
+            return Problem400(httpContext, frameError!);
+        }
+
+        channel.TryEnqueue(frame!);
+        return Results.Accepted(value: new
+        {
+            status = "queued",
+            gateId,
+            droppedBackpressure = channel.DroppedBackpressureCount
+        });
+    }
+
+    private static bool TryBuildFrameEnvelope(
+        SubmitFrameRequest request,
+        string gateId,
+        SyntheticPlateFrameGenerator generator,
+        TimeProvider timeProvider,
+        out FrameEnvelope? frame,
+        out string? error)
+    {
+        frame = null;
+        error = null;
 
         if (!string.IsNullOrWhiteSpace(request.Rgb24Base64))
         {
@@ -128,14 +121,23 @@ public static class GateEndpoints
             }
             catch (FormatException)
             {
-                return Problem400(httpContext, "Invalid base64 payload in rgb24Base64.");
+                error = "Invalid base64 payload in rgb24Base64.";
+                return false;
             }
 
             var width = request.Width ?? SyntheticPlateFrameGenerator.DefaultWidth;
             var height = request.Height ?? SyntheticPlateFrameGenerator.DefaultHeight;
-            if (width <= 0 || height <= 0 || pixels.Length < width * height * 3)
+            if (width <= 0 || height <= 0 || width > MaxFrameDimension || height > MaxFrameDimension)
             {
-                return Problem400(httpContext, $"RGB24 buffer size mismatch for dimensions {width}x{height}.");
+                error = $"Frame dimensions must be between 1x1 and {MaxFrameDimension}x{MaxFrameDimension}.";
+                return false;
+            }
+
+            var requiredBytes = (long)width * height * 3L;
+            if (pixels.Length < requiredBytes)
+            {
+                error = $"RGB24 buffer size mismatch for dimensions {width}x{height}.";
+                return false;
             }
 
             frame = new FrameEnvelope(
@@ -147,8 +149,10 @@ public static class GateEndpoints
                 SyntheticHintPlate: request.PlateHint,
                 InjectBlur: request.InjectBlur,
                 InjectOcrConfusion: request.InjectOcrConfusion);
+            return true;
         }
-        else if (!string.IsNullOrWhiteSpace(request.PlateHint))
+
+        if (!string.IsNullOrWhiteSpace(request.PlateHint))
         {
             frame = generator.GenerateFrame(
                 gateId,
@@ -157,19 +161,41 @@ public static class GateEndpoints
                 injectBlur: request.InjectBlur,
                 injectOcrConfusion: request.InjectOcrConfusion,
                 includeImageDataUrl: request.IncludeImageDataUrl);
-        }
-        else
-        {
-            return Problem400(httpContext, "Provide either rgb24Base64 or plateHint.");
+            return true;
         }
 
-        channel.TryEnqueue(frame);
-        return Results.Accepted(value: new
+        error = "Provide either rgb24Base64 or plateHint.";
+        return false;
+    }
+
+    private static bool TryResolveGateId(string? rawGateId, out string gateId, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(rawGateId))
         {
-            status = "queued",
-            gateId,
-            droppedBackpressure = channel.DroppedBackpressureCount
-        });
+            gateId = "GATE-N1";
+            return true;
+        }
+
+        gateId = rawGateId.Trim();
+        if (gateId.Length > MaxGateIdLength)
+        {
+            error = $"GateId cannot exceed {MaxGateIdLength} characters.";
+            return false;
+        }
+
+        for (var i = 0; i < gateId.Length; i++)
+        {
+            var c = gateId[i];
+            var isValidChar = char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':' or '.';
+            if (!isValidChar)
+            {
+                error = "GateId may only contain ASCII letters, digits, '-', '_', ':', or '.'.";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static async Task<IResult> HandleSimulateVehicleAsync(
@@ -193,7 +219,11 @@ public static class GateEndpoints
             return Problem400(httpContext, "InjectBlurryFrames must be >= 0 and less than FrameCount.");
         }
 
-        var gateId = string.IsNullOrWhiteSpace(request.GateId) ? "GATE-N1" : request.GateId.Trim();
+        if (!TryResolveGateId(request.GateId, out var gateId, out var gateError))
+        {
+            return Problem400(httpContext, gateError!);
+        }
+
         var outcomes = await orchestrator.SimulateVehicleAsync(
             gateId,
             request.Plate,
@@ -242,7 +272,11 @@ public static class GateEndpoints
             return Problem400(httpContext, "VehicleCount must be between 1 and 30.");
         }
 
-        var gateId = string.IsNullOrWhiteSpace(request.GateId) ? "GATE-N1" : request.GateId.Trim();
+        if (!TryResolveGateId(request.GateId, out var gateId, out var gateError))
+        {
+            return Problem400(httpContext, gateError!);
+        }
+
         (string Plate, int Blurry, bool Confusion)[] catalog =
         [
             ("ABC1D23", 1, true),

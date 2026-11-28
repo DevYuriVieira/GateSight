@@ -37,36 +37,39 @@ public sealed class OutboxSyncWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
+            if (!_networkFaultToggle.IsOfflineSimulated)
             {
-                var result = await _syncService.DrainOnceAsync(stoppingToken).ConfigureAwait(false);
-                if (result.Processed > 0)
+                try
                 {
-                    var counts = await _storage.GetOutboxCountsAsync(stoppingToken).ConfigureAwait(false);
-                    _metrics.UpdatePendingOutbox(counts.Pending);
-
-                    _sseHub.Publish("sync.state", new
+                    var result = await _syncService.DrainOnceAsync(stoppingToken).ConfigureAwait(false);
+                    if (result.Processed > 0)
                     {
-                        offlineSimulated = _networkFaultToggle.IsOfflineSimulated,
-                        pendingCount = counts.Pending,
-                        sentCount = counts.Sent,
-                        deadLetterCount = counts.DeadLetter,
-                        targetMode = _syncService.TargetName
-                    });
+                        var counts = await _storage.GetOutboxCountsAsync(stoppingToken).ConfigureAwait(false);
+                        _metrics.UpdatePendingOutbox(counts.Pending);
 
-                    if (result.Processed >= _options.BatchSize && result.DeferredOffline == 0)
-                    {
-                        continue;
+                        _sseHub.Publish("sync.state", new
+                        {
+                            offlineSimulated = _networkFaultToggle.IsOfflineSimulated,
+                            pendingCount = counts.Pending,
+                            sentCount = counts.Sent,
+                            deadLetterCount = counts.DeadLetter,
+                            targetMode = _syncService.TargetName
+                        });
+
+                        if (result.Processed >= _options.BatchSize && result.DeferredOffline == 0)
+                        {
+                            continue;
+                        }
                     }
                 }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unexpected failure in OutboxSyncWorker cycle.");
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Unexpected failure in OutboxSyncWorker cycle.");
+                }
             }
 
             try

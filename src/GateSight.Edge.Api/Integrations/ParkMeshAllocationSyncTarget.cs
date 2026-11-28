@@ -17,14 +17,22 @@ public sealed record ParkMeshSyncOptions
 
 public sealed class ParkMeshAllocationSyncTarget : ISyncTarget
 {
+    public const string HttpClientName = "ParkMesh";
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly HttpClient _httpClient;
+    private readonly HttpClient? _httpClient;
+    private readonly IHttpClientFactory? _httpClientFactory;
     private readonly ParkMeshSyncOptions _options;
 
     public ParkMeshAllocationSyncTarget(HttpClient httpClient, ParkMeshSyncOptions options)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+    }
+
+    public ParkMeshAllocationSyncTarget(IHttpClientFactory httpClientFactory, ParkMeshSyncOptions options)
+    {
+        _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _options = options ?? throw new ArgumentNullException(nameof(options));
     }
 
@@ -80,7 +88,8 @@ public sealed class ParkMeshAllocationSyncTarget : ISyncTarget
 
         try
         {
-            using var response = await _httpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
+            var httpClient = _httpClient ?? _httpClientFactory!.CreateClient(HttpClientName);
+            using var response = await httpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
 
             if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.Conflict)
             {

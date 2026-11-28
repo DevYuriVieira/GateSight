@@ -16,6 +16,7 @@
       </div>
     </div>
     <div class="status-pills">
+      <input id="apiKeyInput" class="api-key-input" type="password" maxlength="128" placeholder="X-Api-Key (if enabled)" autocomplete="off" />
       <span id="providerPill" class="pill pill-neutral">PROVIDER: —</span>
       <span id="ssePill" class="pill pill-warn">SSE: CONNECTING</span>
       <span id="networkPill" class="pill pill-ok">NETWORK: ONLINE</span>
@@ -78,6 +79,7 @@
         <input id="customPlateInput" type="text" maxlength="8" placeholder="Custom plate (e.g. VIP9Z99)" />
         <button id="customSimBtn" class="btn btn-neutral">Simulate</button>
       </div>
+      <div id="actionError" class="policy-error" hidden></div>
     </section>
 
     <section class="card telemetry-card">

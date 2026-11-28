@@ -6,6 +6,7 @@ public sealed record RetentionOptions
 {
     public bool Enabled { get; init; } = true;
     public int SentOutboxRetentionDays { get; init; } = 7;
+    public int PassageRetentionDays { get; init; } = 30;
     public int IntervalMinutes { get; init; } = 60;
 }
 
@@ -42,15 +43,20 @@ public sealed class EdgeRetentionWorker : BackgroundService
         {
             try
             {
-                var cutoff = _timeProvider.GetUtcNow().AddDays(-Math.Max(1, _options.SentOutboxRetentionDays));
-                var result = await _storage.CleanupSentOutboxAndCheckpointAsync(cutoff, stoppingToken)
-                    .ConfigureAwait(false);
+                var now = _timeProvider.GetUtcNow();
+                var outboxCutoff = now.AddDays(-Math.Max(1, _options.SentOutboxRetentionDays));
+                var passageCutoff = now.AddDays(-Math.Max(1, _options.PassageRetentionDays));
+                var result = await _storage.CleanupSentOutboxAndCheckpointAsync(
+                    outboxCutoff,
+                    stoppingToken,
+                    passageCutoff).ConfigureAwait(false);
 
-                if (result.DeletedSentOutboxRows > 0)
+                if (result.DeletedSentOutboxRows > 0 || result.DeletedPassageRows > 0)
                 {
                     _logger.LogInformation(
-                        "WAL retention removed {DeletedRows} sent outbox events and executed TRUNCATE checkpoint.",
-                        result.DeletedSentOutboxRows);
+                        "WAL retention removed {DeletedOutboxRows} sent outbox events, {DeletedPassageRows} passages, and executed TRUNCATE checkpoint.",
+                        result.DeletedSentOutboxRows,
+                        result.DeletedPassageRows);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
