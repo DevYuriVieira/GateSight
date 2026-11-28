@@ -1282,8 +1282,7 @@ Measured on `.NET 10.0.11 (X64 RyuJIT AVX2)`, Windows 11, `[MemoryDiagnoser]`, w
 ## 33. Author
 
 **Author:** Yuri Vieira  
-**GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)  
-**License:** [MIT](LICENSE)
+**GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)
 
 ---
 
@@ -2542,5 +2541,4 @@ Medições executadas em `.NET 10.0.11 (X64 RyuJIT AVX2)`, Windows 11, `[MemoryD
 ## 33. Autor
 
 **Autor:** Yuri Vieira  
-**GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)  
-**Licença:** [MIT](LICENSE)
+**GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)
