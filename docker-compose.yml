@@ -25,6 +25,22 @@ services:
     depends_on:
       - gatesight
 
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["observability"]
+    ports:
+      - "3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana-datasources.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./deploy/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/gatesight.yml:ro
+      - ./deploy/grafana-dashboard.json:/var/lib/grafana/dashboards/gatesight.json:ro
+    depends_on:
+      - prometheus
+
   k6:
     image: grafana/k6:latest
     profiles: ["loadtest"]

@@ -1,0 +1,68 @@
+{
+  "title": "GateSight Edge ANPR Telemetry",
+  "uid": "gatesight-edge-anpr",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "End-to-End Edge Latency (P50 / P95 / P99 ms)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(gatesight_pipeline_total_duration_ms_bucket[1m])) by (le))", "legendFormat": "P50" },
+        { "expr": "histogram_quantile(0.95, sum(rate(gatesight_pipeline_total_duration_ms_bucket[1m])) by (le))", "legendFormat": "P95 (< 50ms SLA)" },
+        { "expr": "histogram_quantile(0.99, sum(rate(gatesight_pipeline_total_duration_ms_bucket[1m])) by (le))", "legendFormat": "P99" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Per-Stage P95 Latency Breakdown (ms)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(gatesight_pipeline_stage_duration_ms_bucket[1m])) by (le, stage))", "legendFormat": "{{stage}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Decision Rate by Outcome (req/s)",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(gatesight_decisions_total[1m])) by (outcome)", "legendFormat": "{{outcome}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pending SQLite WAL Outbox Events",
+      "gridPos": { "x": 8, "y": 8, "w": 4, "h": 8 },
+      "targets": [
+        { "expr": "gatesight_outbox_pending", "legendFormat": "Pending" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Positional OCR Corrections Saved",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(gatesight_ocr_corrections_total[1m])) by (format)", "legendFormat": "{{format}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Dropped Frames by Reason",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(gatesight_frames_dropped_total[1m])) by (reason)", "legendFormat": "{{reason}}" }
+      ]
+    }
+  ]
+}

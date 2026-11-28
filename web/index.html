@@ -70,7 +70,8 @@
         <button class="btn btn-primary" data-action="blurry">Blur + OCR Confusion</button>
         <button class="btn btn-warn" data-action="antipassback">Anti-Passback (2x)</button>
         <button class="btn btn-neutral" data-action="burst">Burst (10 Mixed)</button>
-        <button id="networkToggleBtn" class="btn btn-offline" data-action="toggle-network">Cut Network (Offline WAL)</button>
+        <button class="btn btn-neutral" data-action="async-channel">Async Channel (202)</button>
+        <button id="networkToggleBtn" class="btn btn-offline span-2" data-action="toggle-network">Cut Network (Offline WAL)</button>
       </div>
 
       <div class="custom-sim">
@@ -152,6 +153,51 @@
           </thead>
           <tbody id="passagesBody">
             <tr><td colspan="6" class="empty-hint">No passages recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card policy-card span-2">
+      <div class="card-header">
+        <h2>L1 Policy Manager (FrozenDictionary Atomic Swap)</h2>
+        <span id="policySnapshotBadge" class="badge badge-neutral">Snapshot v—</span>
+      </div>
+
+      <form id="policyForm" class="policy-form">
+        <input id="policyPlateInput" type="text" maxlength="8" placeholder="Plate (e.g. TST1A23)" required />
+        <select id="policyRuleSelect">
+          <option value="Authorized">Authorized</option>
+          <option value="Vip">Vip</option>
+          <option value="Blacklisted">Blacklisted</option>
+        </select>
+        <select id="policyVehicleSelect">
+          <option value="Standard">Standard</option>
+          <option value="EV">EV</option>
+          <option value="SUV">SUV</option>
+          <option value="PCD">PCD</option>
+          <option value="Moto">Moto</option>
+        </select>
+        <input id="policyOwnerInput" type="text" maxlength="64" placeholder="Owner label (optional)" />
+        <button id="savePolicyBtn" type="submit" class="btn btn-primary">Save Policy</button>
+      </form>
+
+      <div id="policyError" class="policy-error" hidden></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Plate</th>
+              <th>Rule</th>
+              <th>Vehicle</th>
+              <th>Owner</th>
+              <th>Version</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="policiesBody">
+            <tr><td colspan="6" class="empty-hint">Loading policies...</td></tr>
           </tbody>
         </table>
       </div>

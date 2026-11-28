@@ -243,6 +243,14 @@ document.querySelectorAll('[data-action]').forEach((button) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ gateId: 'GATE-N1', vehicleCount: 10, includeImageDataUrl: true })
         });
+      } else if (action === 'async-channel') {
+        for (let i = 0; i < 3; i++) {
+          await fetch('/api/gate/frames/async', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gateId: 'GATE-N1', plateHint: 'ABC1D23', includeImageDataUrl: true })
+          });
+        }
       } else if (action === 'toggle-network') {
         await fetch('/api/sync/network-mode', {
           method: 'POST',
@@ -262,5 +270,73 @@ el('customSimBtn').addEventListener('click', async () => {
   await simulateVehicle({ gateId: 'GATE-N1', plate, frameCount: 3 });
 });
 
+async function loadPolicies() {
+  const res = await fetch('/api/policies');
+  if (!res.ok) return;
+  const data = await res.json();
+  el('policySnapshotBadge').textContent = `Snapshot v${data.snapshotVersion} (${data.count})`;
+
+  const tbody = el('policiesBody');
+  const items = data.items || [];
+  if (items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-hint">No policies loaded in L1 cache.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = items
+    .map((p) => {
+      const cls = p.accessRule === 'Blacklisted' ? 'tag-deny' : 'tag-allow';
+      return `
+        <tr>
+          <td><strong>${p.plate}</strong></td>
+          <td class="${cls}">${p.accessRule}</td>
+          <td>${p.vehicleType}</td>
+          <td>${p.ownerLabel || '—'}</td>
+          <td>v${p.version}</td>
+          <td><button class="btn btn-danger btn-xs" data-remove-plate="${p.plate}">Remove</button></td>
+        </tr>`;
+    })
+    .join('');
+
+  tbody.querySelectorAll('[data-remove-plate]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const plate = btn.dataset.removePlate;
+      await fetch(`/api/policies/${encodeURIComponent(plate)}`, { method: 'DELETE' });
+      await loadPolicies();
+    });
+  });
+}
+
+el('policyForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const errEl = el('policyError');
+  errEl.hidden = true;
+
+  const plate = el('policyPlateInput').value.trim().toUpperCase();
+  if (!plate) return;
+
+  const res = await fetch(`/api/policies/${encodeURIComponent(plate)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      accessRule: el('policyRuleSelect').value,
+      vehicleType: el('policyVehicleSelect').value,
+      ownerLabel: el('policyOwnerInput').value.trim() || null
+    })
+  });
+
+  if (!res.ok) {
+    const problem = await res.json().catch(() => null);
+    errEl.textContent = problem?.detail || `Failed to save policy (HTTP ${res.status})`;
+    errEl.hidden = false;
+    return;
+  }
+
+  el('policyPlateInput').value = '';
+  el('policyOwnerInput').value = '';
+  await loadPolicies();
+});
+
 loadInitialState();
+loadPolicies();
 connectSse();
