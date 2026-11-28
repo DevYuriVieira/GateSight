@@ -6,7 +6,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/apps/aspnet)
 [![SQLite WAL](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/wal.html)
-[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.23-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.22.0-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 [![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-Metrics%20%26%20Tracing-000000?logo=opentelemetry&logoColor=white)](https://opentelemetry.io/)
 [![Prometheus](https://img.shields.io/badge/Prometheus%20%2B%20Grafana-Observability-E6522C?logo=prometheus&logoColor=white)](https://prometheus.io/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -51,7 +51,7 @@
 | **Authentication & Zero-Trust Privacy** | Constant-time `CryptographicOperations.FixedTimeEquals` `X-Api-Key` on all mutating/actuation routes, optional `Security:ProtectReadEndpoints` for LGPD/Zero-Trust reads & SSE, and `escapeHtml()` Stored XSS protection |
 | **Runtime Defense** | Kestrel `16 MB` ceiling + per-route body limit middleware (`512 KB` default JSON, `2 MB` bulk policy, `16 MB` frames → HTTP `413`) + `TokenBucketRateLimiter` (`300 req/s` → HTTP `429` + `Retry-After`, exempting `/health/*` & `/metrics`) |
 | **Real-Time Streaming** | Header-authenticated `fetch` + `ReadableStream` SSE client (`X-Api-Key` header only, zero query-string secrets) consuming `/api/gate/stream` with `DropOldest` per-subscriber backpressure |
-| **Observability & Tracing** | OpenTelemetry `Meter` (`GateSight.Metrics`, bounded 64-gate Prometheus cardinality) + `ActivitySource` (`GateSight.Tracing`, OTLP export) + pre-provisioned Grafana dashboard + `/health/live` & `/health/ready` |
+| **Observability & Tracing** | OpenTelemetry `Meter` (`GateSight.Metrics`, bounded 64-gate Prometheus cardinality) + `ActivitySource` (`GateSight.Pipeline`, OTLP export) + pre-provisioned Grafana dashboard + `/health/live` & `/health/ready` |
 | **Visual Edge Console** | Zero-build HTML5 Canvas 2D operator console (`web/`) with real-time bounding boxes, animated barrier arm, sub-50ms stage budget bar, offline WAL toggle, and L1 Policy Manager |
 | **Automated Testing & Quality Gates** | **180 / 180 passing tests** (`140` unit + `40` integration, system, acceptance, chaos, NFR, contract, regression, maintenance) organized via ISTQB traits + Coverlet Cobertura coverage (`98.0%` Storage, `94.0%` Domain) |
 | **Benchmarks & Load Suite** | Empirical `BenchmarkDotNet v0.14.0` baseline (`22.05 ns | 0 B` Normalize+Lookup, `137.22 µs | 0 B` NCHW Preprocess, `120.94 µs` WAL commit) + 4 `k6` load, 40-VU spike, and offline-chaos scripts |
@@ -158,8 +158,8 @@ GateSight executes inside a single cohesive `.NET 10` edge host process where in
 flowchart TD
     subgraph IngressLayer ["1. Ingress & Runtime Defense Layer"]
         Client["IP Camera / HTTP Producer / Edge Console"]
-        RateLimit["TokenBucketRateLimiter (300 req/s -> HTTP 429)"]
-        BodyGuard["Per-Route MaxRequestBody Guard (512KB / 2MB / 16MB -> HTTP 413)"]
+        RateLimit["TokenBucketRateLimiter (300 req/s → HTTP 429)"]
+        BodyGuard["Per-Route MaxRequestBody Guard (512KB / 2MB / 16MB → HTTP 413)"]
         AuthFilter["ApiKey / ReadApiKey Filter (FixedTimeEquals)"]
     end
 
@@ -167,7 +167,7 @@ flowchart TD
         SyncRoute["POST /api/gate/frames & /simulate/*"]
         AsyncChannel["FrameIngestionChannel (Bounded DropOldest, cap=16)"]
         Worker["FrameConsumerWorker (Graceful Drain)"]
-        Preproc["RgbToTensorPreprocessor (ArrayPool&lt;byte&gt; & ArrayPool&lt;float&gt;)"]
+        Preproc["RgbToTensorPreprocessor (ArrayPool(byte) and ArrayPool(float))"]
         Engine{"OnnxAnprEngine (Pooled) / DeterministicAnprEngine"}
         NmsCtc["NonMaxSuppression (Span) + CtcGreedyDecoder (NaN-Safe)"]
     end
@@ -260,13 +260,13 @@ classDiagram
         <<Value Object>>
         +string Value
         +PlateFormat Format
-        +TryCreate(raw) bool
+        +TryParse(raw) bool
     }
 
     class PlateNormalizationResult {
         <<Value Object>>
         +bool IsValid
-        +string? NormalizedPlate
+        +string NormalizedPlate
         +PlateFormat Format
         +int CorrectionCount
         +double AdjustedConfidence
@@ -275,7 +275,7 @@ classDiagram
     class FrameObservation {
         <<Value Object>>
         +string GateId
-        +string? Plate
+        +string Plate
         +PlateFormat Format
         +double AdjustedConfidence
         +BoundingBox BoundingBox
@@ -287,7 +287,7 @@ classDiagram
         <<Value Object>>
         +ConsensusStatus Status
         +string GateId
-        +string? WinningPlate
+        +string WinningPlate
         +int VotesCount
         +double WeightedScore
         +double ConsolidatedConfidence
@@ -299,8 +299,8 @@ classDiagram
         +string Plate
         +AccessRule AccessRule
         +VehicleType VehicleType
-        +string? OwnerLabel
-        +DateTimeOffset? ValidUntilUtc
+        +string OwnerLabel
+        +Nullable~DateTimeOffset~ ValidUntilUtc
         +int Version
         +IsExpiredAt(utcNow) bool
     }
@@ -326,7 +326,7 @@ classDiagram
         +string GateId
         +string Plate
         +string VehicleType
-        +DateTimeOffset OccurredAtUtc
+        +DateTimeOffset CapturedAtUtc
     }
 
     class VehicleDeniedEvent {
@@ -336,7 +336,7 @@ classDiagram
         +string GateId
         +string Plate
         +string Reason
-        +DateTimeOffset OccurredAtUtc
+        +DateTimeOffset CapturedAtUtc
     }
 
     FrameObservation --> PlateNormalizationResult : normalized from OCR
@@ -351,16 +351,16 @@ classDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Valid Plate & Confidence >= 0.65
-    [*] --> DroppedInvalid: Invalid Format or > 2 OCR Corrections
-    [*] --> DroppedLowConfidence: Confidence < 0.65 or NaN
+    [*] --> Pending: Valid Plate and Confidence ≥ 0.65
+    [*] --> DroppedInvalid: Invalid Format or above 2 OCR Corrections
+    [*] --> DroppedLowConfidence: Confidence below 0.65 or NaN
     Pending --> Pending: Evict Entries Older Than 450ms
-    Pending --> Reached: 2 Consecutive Reads >= 0.97 (Fast-Track)
-    Pending --> Reached: Votes >= 3 & WeightedScore >= 2.40 (No Tie)
+    Pending --> Reached: 2 Consecutive Reads ≥ 0.97 (Fast-Track)
+    Pending --> Reached: Votes ≥ 3 and WeightedScore ≥ 2.40 (No Tie)
     Reached --> DebounceIgnored: Cooldown Active in AntiPassbackGuard
     Reached --> DenyBlacklisted: Rule == Blacklisted
-    Reached --> Allow: Rule == Authorized / Vip or OpenVisitorMode
-    Reached --> DenyUnknown: StrictWhitelistOnly & Missing / Expired
+    Reached --> Allow: Rule == Authorized / Vip or OpenVisitorAllowed
+    Reached --> DenyUnknown: StrictWhitelistOnly and Missing / Expired
     DebounceIgnored --> [*]: Ignored (No Barrier Pulse / No DB Write)
     Allow --> [*]: Open Barrier + WAL Audit + Outbox Pending
     DenyBlacklisted --> [*]: Keep Closed + WAL Audit + Outbox Pending
@@ -527,17 +527,17 @@ _instanceLockStream = new FileStream(
 
 ```mermaid
 flowchart LR
-    Frame["RGB24 Frame (W x H)"] --> DetPre["RgbToTensorPreprocessor (320x320 NCHW, ArrayPool&lt;float&gt;)"]
+    Frame["RGB24 Frame (W x H)"] --> DetPre["RgbToTensorPreprocessor (320x320 NCHW, ArrayPool(float))"]
     DetPre --> DetRun["ONNX Detector Session Pool (IntraOp Threads + Warmup)"]
-    DetRun --> Nms["NonMaxSuppression.FilterInPlace (Span&lt;Detection&gt;, NaN-Safe)"]
-    Nms -->|"Best Plate ROI"| OcrPre["ROI Crop Preprocess (128x64 NCHW, ArrayPool&lt;float&gt;)"]
+    DetRun --> Nms["NonMaxSuppression.FilterInPlace (Span(Detection), NaN-Safe)"]
+    Nms -->|"Best Plate ROI"| OcrPre["ROI Crop Preprocess (128x64 NCHW, ArrayPool(float))"]
     OcrPre --> OcrRun["ONNX OCR Session Pool"]
     OcrRun --> Ctc["CtcGreedyDecoder (stackalloc, long bounds, NaN-Safe)"]
     Ctc --> Result["AnprInferenceResult (Raw OCR + Combined Confidence + Stage Timings)"]
 ```
 
 - **Pluggable Local Weights (`models/`):** Setting `Inference:Provider = "Auto"` (default) automatically activates real `Microsoft.ML.OnnxRuntime` inference whenever `models/plate-detector.onnx` and `models/plate-ocr.onnx` exist.
-- **Startup Warmup (`OnnxWarmupHostedService`):** Executes `WarmupIterations` (`3`) JIT/session warmup passes before `/health/ready` transitions to `200 OK`.
+- **Startup Warmup (`EdgeBootstrapHostedService`):** Invokes `IAnprEngine.WarmupAsync` (`WarmupIterations = 3`) on boot before `/health/ready` transitions to `200 OK` (`OnnxWarmupHostedService` is also provided in `GateSight.Inference` for standalone worker hosting).
 - **Zero-Setup Synthetic Fallback (`DeterministicAnprEngine`):** Renders real Mercosul plates onto RGB24 frames (with deterministic box blur, sensor noise, and OCR confusion) and runs the exact same `ArrayPool` tensor preprocessing, `Span` NMS, consensus, decision, and SQLite WAL commit path — allowing instant cloning, `dotnet test`, and visual simulation without large model downloads.
 
 ---
@@ -622,7 +622,7 @@ sequenceDiagram
   "vehicleType": "EV",
   "confidence": 0.94,
   "decision": "Allow",
-  "occurredAtUtc": "2026-11-28T18:10:00Z"
+  "capturedAtUtc": "2026-11-28T18:10:00Z"
 }
 ```
 
@@ -670,7 +670,7 @@ flowchart TD
     Offline -- No --> Send["Invoke ISyncTarget.SendAsync"]
     Send --> Result{"Success or 409 Conflict?"}
     Result -- Yes --> Sent["UPDATE status = 'Sent', sent_at_utc = now"]
-    Result -- No --> Retryable{"IsRetryable && attempt + 1 < max_attempts?"}
+    Result -- No --> Retryable{"IsRetryable and nextAttempt below max_attempts?"}
     Retryable -- Yes --> Backoff["ComputeDelay (1s..30s ± 20% jitter) & Mark Pending"]
     Retryable -- No --> Dlq["Mark status = 'DeadLetter' (Retain last_error)"]
     Dlq -.-> Replay["POST /api/sync/dead-letter/replay → Reset Pending"]
@@ -902,12 +902,14 @@ sequenceDiagram
     participant Otel as GateSightTelemetry (ActivitySource)
     participant Metrics as PipelineMetrics (Meter)
     participant Prom as Prometheus (/metrics)
+    participant Collector as OTLP Collector (Optional)
     participant Graf as Grafana Dashboard
 
     Pipe->>Otel: StartActivity("gate.process_frame")
     Pipe->>Metrics: Record stage durations, decision, drops, OCR saves
-    Otel-->>Prom: Optional OTLP trace span export (OTEL_EXPORTER_OTLP_ENDPOINT)
-    Prom->>Graf: Scrapes gatesight_pipeline_* & gatesight_decisions_total
+    Otel-->>Collector: Optional OTLP trace span export (OTEL_EXPORTER_OTLP_ENDPOINT)
+    Metrics-->>Prom: Exposes /metrics scrape endpoint
+    Prom->>Graf: Scrapes gatesight_pipeline_* and gatesight_decisions_total
 ```
 
 ### Prometheus Exposition Series (`/metrics`)
@@ -1039,8 +1041,8 @@ graph TD
         K6["grafana/k6 (profile: loadtest)"]
     end
 
-    Edge --- VolData[("Bind Volume: ./data -> /app/data")]
-    Edge --- VolModels[("Bind Volume: ./models -> /app/models")]
+    Edge --- VolData[("Bind Volume: ./data → /app/data")]
+    Edge --- VolModels[("Bind Volume: ./models → /app/models")]
     Prom -->|"Scrapes /metrics"| Edge
     Graf -->|"PromQL Queries"| Prom
     K6 -->|"Load & Chaos Traffic"| Edge
@@ -1055,10 +1057,10 @@ The [Dockerfile](Dockerfile) executes a multi-stage `.NET 10` build (`Release`, 
 | Component | Package / Version | Role in Architecture |
 |---|---|---|
 | **Runtime & Framework** | `.NET 10.0` / `C# 14` | Single-node edge host, Minimal APIs, `Span<T>`, `FrozenDictionary`, `TimeProvider` |
-| **ONNX Inference** | `Microsoft.ML.OnnxRuntime 1.23.0` | Pooled native C++ detector & CTC OCR graph execution |
+| **ONNX Inference** | `Microsoft.ML.OnnxRuntime 1.22.0` | Pooled native C++ detector & CTC OCR graph execution |
 | **Edge Storage** | `Microsoft.Data.Sqlite 10.0.15` / `SQLitePCLRaw 2.1.14` | Disk-backed WAL persistence, atomic outbox & parameterized queries |
 | **Rate Defense** | `System.Threading.RateLimiting` | Global token-bucket throttling with `429` + `Retry-After` |
-| **Telemetry** | `OpenTelemetry.Exporter.Prometheus.AspNetCore` & `OTLP` | Prometheus `/metrics` + distributed tracing spans |
+| **Telemetry** | `OpenTelemetry.Exporter.Prometheus.AspNetCore 1.21.0-beta.1` & `OTLP 1.21.0` | Prometheus `/metrics` + distributed tracing spans |
 | **Observability UI** | Prometheus + Grafana | Pre-provisioned P50/P95/P99 & stage latency dashboards |
 | **Testing & Coverage** | `xUnit 2.9.3`, `Mvc.Testing`, `TimeProvider.Testing`, `Coverlet` | 180 ISTQB-tagged automated tests & deterministic clock verification |
 | **Benchmarks & Load** | `BenchmarkDotNet 0.14.0`, `Grafana k6` | Hot-path `0 B` verification & 40-VU rush-hour/offline chaos testing |
@@ -1166,16 +1168,16 @@ sequenceDiagram
     participant Sync as OutboxSyncWorker
     participant PM as ParkMesh / LocalSink
 
-    Note over Vehicle,Wal: Immediate Edge Consistency Boundary (< 50 ms SLA)
-    Vehicle->>Api: Camera Burst (3-4 Frames, ArrayPool&lt;byte&gt;)
+    Note over Vehicle,Wal: Immediate Edge Consistency Boundary (below 50 ms SLA)
+    Vehicle->>Api: Camera Burst (3-4 Frames, ArrayPool(byte))
     Api->>Inf: NCHW Preprocess (0 B) + Detect + OCR + Span Normalize
-    Inf->>Dom: Observe Frame -> Consensus Reached -> L1 Lookup (0 B)
+    Inf->>Dom: Observe Frame → Consensus Reached → L1 Lookup (0 B)
     Dom-->>Bar: ActuateAsync (Open Barrier if Fail-Open; or after DB Commit if Strict)
-    Dom->>Wal: BEGIN TX -> INSERT gate_passages + INSERT outbox_events -> COMMIT
+    Dom->>Wal: BEGIN TX → INSERT gate_passages + INSERT outbox_events → COMMIT
     Api-->>Vehicle: HTTP 200 OK / SSE gate.decision
 
     Note over Sync,PM: Eventual Downstream Consistency Boundary (Fault-Isolated)
-    Sync->>Wal: Atomic 30s Lease Claim (status='Pending' AND next_attempt_utc <= now)
+    Sync->>Wal: Atomic 30s Lease Claim (status='Pending' AND next_attempt_utc ≤ now)
     Sync->>PM: POST /api/parking/allocations (Header: Idempotency-Key)
     PM-->>Sync: HTTP 201 Created / 409 Conflict
     Sync->>Wal: UPDATE outbox_events SET status = 'Sent'
@@ -1312,7 +1314,7 @@ Measured on `.NET 10.0.11 (X64 RyuJIT AVX2)`, Windows 11, `[MemoryDiagnoser]`, w
 | **Autenticação & Privacidade Zero-Trust** | Validação em tempo constante (`CryptographicOperations.FixedTimeEquals`) de `X-Api-Key` em rotas de mutação/atuação, `Security:ProtectReadEndpoints` opcional (LGPD) e proteção `escapeHtml()` contra Stored XSS |
 | **Defesa de Runtime** | Teto Kestrel de `16 MB` + middleware granular por rota (`512 KB` JSON padrão, `2 MB` bulk policy, `16 MB` frames → HTTP `413`) + `TokenBucketRateLimiter` (`300 req/s` → HTTP `429` + `Retry-After`, isentando `/health/*` e `/metrics`) |
 | **Streaming em Tempo Real** | Cliente SSE via `fetch` + `ReadableStream` autenticado por cabeçalho (`X-Api-Key` apenas no header HTTP, zero segredos em URL) consumindo `/api/gate/stream` com backpressure `DropOldest` |
-| **Observabilidade & Tracing** | OpenTelemetry `Meter` (`GateSight.Metrics`, cardinalidade limitada a 64 cancelas) + `ActivitySource` (`GateSight.Tracing`, exportação OTLP) + dashboard Grafana pré-provisionado + `/health/live` e `/health/ready` |
+| **Observabilidade & Tracing** | OpenTelemetry `Meter` (`GateSight.Metrics`, cardinalidade limitada a 64 cancelas) + `ActivitySource` (`GateSight.Pipeline`, exportação OTLP) + dashboard Grafana pré-provisionado + `/health/live` e `/health/ready` |
 | **Console Visual Edge** | Console *zero-build* HTML5 Canvas 2D (`web/`) com bounding boxes ao vivo, braço animado da cancela, barra de orçamento sub-50ms, botão offline WAL e Gerenciador L1 de Políticas |
 | **Testes Automatizados & Quality Gates** | **180 / 180 testes aprovados** (`140` unidade + `40` integração, sistema, aceitação, caos, NFR, contrato, regressão e manutenção) com traits ISTQB + cobertura Cobertura (`98.0%` Storage, `94.0%` Domain) |
 | **Benchmarks & Suíte de Carga** | Baseline empírica `BenchmarkDotNet v0.14.0` (`22.05 ns | 0 B` Normalize+Lookup, `137.22 µs | 0 B` NCHW Preprocess, `120.94 µs` WAL commit) + 4 scripts `k6` (carga, pico 40 VUs e caos offline) |
@@ -1417,8 +1419,8 @@ Engenharia de cancelas na borda difere radicalmente de APIs CRUD tradicionais em
 flowchart TD
     subgraph IngressLayer ["1. Camada de Borda e Defesa de Runtime"]
         Client["Câmera IP / Produtor HTTP / Console Web"]
-        RateLimit["TokenBucketRateLimiter (300 req/s -> HTTP 429)"]
-        BodyGuard["Guarda Granular de Payload (512KB / 2MB / 16MB -> HTTP 413)"]
+        RateLimit["TokenBucketRateLimiter (300 req/s → HTTP 429)"]
+        BodyGuard["Guarda Granular de Payload (512KB / 2MB / 16MB → HTTP 413)"]
         AuthFilter["Filtros ApiKey / ReadApiKey (FixedTimeEquals)"]
     end
 
@@ -1426,7 +1428,7 @@ flowchart TD
         SyncRoute["POST /api/gate/frames & /simulate/*"]
         AsyncChannel["FrameIngestionChannel (Bounded DropOldest, cap=16)"]
         Worker["FrameConsumerWorker (Graceful Drain)"]
-        Preproc["RgbToTensorPreprocessor (ArrayPool&lt;byte&gt; & ArrayPool&lt;float&gt;)"]
+        Preproc["RgbToTensorPreprocessor (ArrayPool(byte) e ArrayPool(float))"]
         Engine{"OnnxAnprEngine (Pool) / DeterministicAnprEngine"}
         NmsCtc["NonMaxSuppression (Span) + CtcGreedyDecoder (Seguro contra NaN)"]
     end
@@ -1519,13 +1521,13 @@ classDiagram
         <<Value Object>>
         +string Value
         +PlateFormat Format
-        +TryCreate(raw) bool
+        +TryParse(raw) bool
     }
 
     class PlateNormalizationResult {
         <<Value Object>>
         +bool IsValid
-        +string? NormalizedPlate
+        +string NormalizedPlate
         +PlateFormat Format
         +int CorrectionCount
         +double AdjustedConfidence
@@ -1534,7 +1536,7 @@ classDiagram
     class FrameObservation {
         <<Value Object>>
         +string GateId
-        +string? Plate
+        +string Plate
         +PlateFormat Format
         +double AdjustedConfidence
         +BoundingBox BoundingBox
@@ -1546,7 +1548,7 @@ classDiagram
         <<Value Object>>
         +ConsensusStatus Status
         +string GateId
-        +string? WinningPlate
+        +string WinningPlate
         +int VotesCount
         +double WeightedScore
         +double ConsolidatedConfidence
@@ -1558,8 +1560,8 @@ classDiagram
         +string Plate
         +AccessRule AccessRule
         +VehicleType VehicleType
-        +string? OwnerLabel
-        +DateTimeOffset? ValidUntilUtc
+        +string OwnerLabel
+        +Nullable~DateTimeOffset~ ValidUntilUtc
         +int Version
         +IsExpiredAt(utcNow) bool
     }
@@ -1585,7 +1587,7 @@ classDiagram
         +string GateId
         +string Plate
         +string VehicleType
-        +DateTimeOffset OccurredAtUtc
+        +DateTimeOffset CapturedAtUtc
     }
 
     class VehicleDeniedEvent {
@@ -1595,7 +1597,7 @@ classDiagram
         +string GateId
         +string Plate
         +string Reason
-        +DateTimeOffset OccurredAtUtc
+        +DateTimeOffset CapturedAtUtc
     }
 
     FrameObservation --> PlateNormalizationResult : normalizada do OCR
@@ -1610,16 +1612,16 @@ classDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Placa Válida & Confiança >= 0.65
-    [*] --> DroppedInvalid: Formato Inválido ou > 2 Correções
-    [*] --> DroppedLowConfidence: Confiança < 0.65 ou NaN
+    [*] --> Pending: Placa Válida e Confiança ≥ 0.65
+    [*] --> DroppedInvalid: Formato Inválido ou acima de 2 Correções
+    [*] --> DroppedLowConfidence: Confiança abaixo de 0.65 ou NaN
     Pending --> Pending: Remove Leituras com Mais de 450ms
-    Pending --> Reached: 2 Leituras Consecutivas >= 0.97 (Fast-Track)
-    Pending --> Reached: Votos >= 3 & Score Ponderado >= 2.40 (Sem Empate)
+    Pending --> Reached: 2 Leituras Consecutivas ≥ 0.97 (Fast-Track)
+    Pending --> Reached: Votos ≥ 3 e Score Ponderado ≥ 2.40 (Sem Empate)
     Reached --> DebounceIgnored: Cooldown Ativo no AntiPassbackGuard
     Reached --> DenyBlacklisted: Regra == Blacklisted
-    Reached --> Allow: Rule == Authorized / Vip ou OpenVisitorMode
-    Reached --> DenyUnknown: StrictWhitelistOnly & Ausente / Expirada
+    Reached --> Allow: Rule == Authorized / Vip ou OpenVisitorAllowed
+    Reached --> DenyUnknown: StrictWhitelistOnly e Ausente / Expirada
     DebounceIgnored --> [*]: Ignorado (Sem Pulso / Sem Gravação WAL)
     Allow --> [*]: Abre Cancela + Auditoria WAL + Outbox Pending
     DenyBlacklisted --> [*]: Mantém Fechada + Auditoria WAL + Outbox Pending
@@ -1785,17 +1787,17 @@ _instanceLockStream = new FileStream(
 
 ```mermaid
 flowchart LR
-    Frame["Frame RGB24 (W x H)"] --> DetPre["RgbToTensorPreprocessor (320x320 NCHW, ArrayPool&lt;float&gt;)"]
+    Frame["Frame RGB24 (W x H)"] --> DetPre["RgbToTensorPreprocessor (320x320 NCHW, ArrayPool(float))"]
     DetPre --> DetRun["Pool de Sessões ONNX Detector (IntraOp Threads + Warmup)"]
-    DetRun --> Nms["NonMaxSuppression.FilterInPlace (Span&lt;Detection&gt;, Seguro NaN)"]
-    Nms -->|"Melhor ROI da Placa"| OcrPre["Recorte ROI NCHW (128x64, ArrayPool&lt;float&gt;)"]
+    DetRun --> Nms["NonMaxSuppression.FilterInPlace (Span(Detection), Seguro NaN)"]
+    Nms -->|"Melhor ROI da Placa"| OcrPre["Recorte ROI NCHW (128x64, ArrayPool(float))"]
     OcrPre --> OcrRun["Pool de Sessões ONNX OCR"]
     OcrRun --> Ctc["CtcGreedyDecoder (stackalloc, bounds long, Seguro NaN)"]
     Ctc --> Result["AnprInferenceResult (OCR Bruto + Confiança Combinada + Tempos)"]
 ```
 
 - **Pesos ONNX Plugáveis (`models/`):** Em `Inference:Provider = "Auto"` (padrão), quando `models/plate-detector.onnx` e `models/plate-ocr.onnx` estão presentes, o motor ativa inferência real em `Microsoft.ML.OnnxRuntime`.
-- **Warmup Obrigatório (`OnnxWarmupHostedService`):** Executa `WarmupIterations` (`3`) antes de liberar `/health/ready` (`200 OK`).
+- **Warmup Obrigatório (`EdgeBootstrapHostedService`):** Invoca `IAnprEngine.WarmupAsync` (`WarmupIterations = 3`) na inicialização antes de liberar `/health/ready` (`200 OK`) (há também `OnnxWarmupHostedService` disponível em `GateSight.Inference` para hospedagem isolada).
 - **Fallback Sintético Determinístico (`DeterministicAnprEngine`):** Renderiza placas Mercosul reais em RGB24 (com box blur, ruído determinístico e confusão OCR) e percorre exatamente o mesmo pipeline NCHW, NMS, consenso e SQLite WAL — permitindo rodar testes e simulador imediatamente após clonar o repositório.
 
 ---
@@ -1812,7 +1814,7 @@ Resultado: Veículo entrou pela cancela, mas sistema remoto nunca alocou vaga.
 1. Mesma transação SQLite WAL insere 'gate_passages' + 'outbox_events' (ou reverte ambos).
 2. OutboxSyncWorker obtém lote vencido com lease atômico de 30s em 'next_attempt_utc'.
 3. ParkMeshAllocationSyncTarget envia via HTTP com 'Idempotency-Key'.
-4. Registro atualizado para 'Sent' (ou re agendado com backoff / DeadLetter).
+4. Registro atualizado para 'Sent' (ou reagendado com backoff / DeadLetter).
 ```
 
 ### Claim Atômico com Lease (`GetDueOutboxMessagesAsync`)
@@ -1880,7 +1882,7 @@ sequenceDiagram
   "vehicleType": "EV",
   "confidence": 0.94,
   "decision": "Allow",
-  "occurredAtUtc": "2026-11-28T18:10:00Z"
+  "capturedAtUtc": "2026-11-28T18:10:00Z"
 }
 ```
 
@@ -1928,7 +1930,7 @@ flowchart TD
     Offline -- Não --> Send["Executa ISyncTarget.SendAsync"]
     Send --> Result{"Sucesso ou 409 Conflict?"}
     Result -- Sim --> Sent["UPDATE status = 'Sent', sent_at_utc = now"]
-    Result -- Não --> Retryable{"IsRetryable && attempt + 1 < max_attempts?"}
+    Result -- Não --> Retryable{"IsRetryable e próxima tentativa abaixo de max_attempts?"}
     Retryable -- Sim --> Backoff["ComputeDelay (1s..30s ± 20% jitter) & Reagenda Pending"]
     Retryable -- Não --> Dlq["Marca status = 'DeadLetter' (Preserva last_error)"]
     Dlq -.-> Replay["POST /api/sync/dead-letter/replay → Volta para Pending"]
@@ -2160,12 +2162,14 @@ sequenceDiagram
     participant Otel as GateSightTelemetry (ActivitySource)
     participant Metrics as PipelineMetrics (Meter)
     participant Prom as Prometheus (/metrics)
+    participant Collector as Coletor OTLP (Opcional)
     participant Graf as Dashboard Grafana
 
     Pipe->>Otel: StartActivity("gate.process_frame")
     Pipe->>Metrics: Registra latência por estágio, decisão, drops e correções OCR
-    Otel-->>Prom: Exportação OTLP opcional (OTEL_EXPORTER_OTLP_ENDPOINT)
-    Prom->>Graf: Coleta séries gatesight_pipeline_* & gatesight_decisions_total
+    Otel-->>Collector: Exportação OTLP opcional (OTEL_EXPORTER_OTLP_ENDPOINT)
+    Metrics-->>Prom: Expõe endpoint /metrics para coleta
+    Prom->>Graf: Coleta séries gatesight_pipeline_* e gatesight_decisions_total
 ```
 
 ### Séries Prometheus Expostas (`/metrics`)
@@ -2297,8 +2301,8 @@ graph TD
         K6["grafana/k6 (perfil: loadtest)"]
     end
 
-    Edge --- VolData[("Volume Bind: ./data -> /app/data")]
-    Edge --- VolModels[("Volume Bind: ./models -> /app/models")]
+    Edge --- VolData[("Volume Bind: ./data → /app/data")]
+    Edge --- VolModels[("Volume Bind: ./models → /app/models")]
     Prom -->|"Coleta /metrics"| Edge
     Graf -->|"Consultas PromQL"| Prom
     K6 -->|"Carga & Caos"| Edge
@@ -2313,10 +2317,10 @@ O [Dockerfile](Dockerfile) realiza build multi-stage em `.NET 10` (`Release`, `-
 | Componente | Pacote / Versão | Papel na Arquitetura |
 |---|---|---|
 | **Runtime & Framework** | `.NET 10.0` / `C# 14` | Host edge de nó único, Minimal APIs, `Span<T>`, `FrozenDictionary`, `TimeProvider` |
-| **Inferência ONNX** | `Microsoft.ML.OnnxRuntime 1.23.0` | Execução nativa em pool de detector e OCR CTC |
+| **Inferência ONNX** | `Microsoft.ML.OnnxRuntime 1.22.0` | Execução nativa em pool de detector e OCR CTC |
 | **Persistência Edge** | `Microsoft.Data.Sqlite 10.0.15` / `SQLitePCLRaw 2.1.14` | SQLite WAL em disco, outbox atômico e comandos parametrizados |
 | **Defesa de Taxa** | `System.Threading.RateLimiting` | Token bucket global com HTTP `429` + `Retry-After` |
-| **Telemetria** | `OpenTelemetry.Exporter.Prometheus.AspNetCore` & `OTLP` | Métricas Prometheus `/metrics` e traces distribuídos |
+| **Telemetria** | `OpenTelemetry.Exporter.Prometheus.AspNetCore 1.21.0-beta.1` & `OTLP 1.21.0` | Métricas Prometheus `/metrics` e traces distribuídos |
 | **Observabilidade** | Prometheus + Grafana | Dashboards pré-provisionados de P50/P95/P99 e estágios |
 | **Testes & Cobertura** | `xUnit 2.9.3`, `Mvc.Testing`, `TimeProvider.Testing`, `Coverlet` | 180 testes ISTQB e verificação determinística no tempo |
 | **Benchmarks & Carga** | `BenchmarkDotNet 0.14.0`, `Grafana k6` | Validação `0 B` no hot path + stress 40 VUs e caos offline |
@@ -2424,16 +2428,16 @@ sequenceDiagram
     participant Sync as OutboxSyncWorker
     participant PM as ParkMesh / LocalSink
 
-    Note over Veiculo,Wal: Fronteira de Consistência Imediata (SLA < 50 ms)
-    Veiculo->>Api: Rajada da Câmera (3-4 Frames, ArrayPool&lt;byte&gt;)
+    Note over Veiculo,Wal: Fronteira de Consistência Imediata (SLA abaixo de 50 ms)
+    Veiculo->>Api: Rajada da Câmera (3-4 Frames, ArrayPool(byte))
     Api->>Inf: Preprocess NCHW (0 B) + Detecção + OCR + Normalização Span
-    Inf->>Dom: Observe Frame -> Consenso -> Consulta L1 (0 B)
+    Inf->>Dom: Observe Frame → Consenso → Consulta L1 (0 B)
     Dom-->>Bar: ActuateAsync (Abre em Fail-Open; ou após Commit no modo Estrito)
-    Dom->>Wal: BEGIN TX -> INSERT gate_passages + INSERT outbox_events -> COMMIT
+    Dom->>Wal: BEGIN TX → INSERT gate_passages + INSERT outbox_events → COMMIT
     Api-->>Veiculo: HTTP 200 OK / SSE gate.decision
 
     Note over Sync,PM: Fronteira de Consistência Eventual Downstream (Isolada de Falhas)
-    Sync->>Wal: Claim Atômico com Lease 30s (status='Pending' AND next_attempt_utc <= now)
+    Sync->>Wal: Claim Atômico com Lease 30s (status='Pending' AND next_attempt_utc ≤ now)
     Sync->>PM: POST /api/parking/allocations (Header: Idempotency-Key)
     PM-->>Sync: HTTP 201 Created / 409 Conflict
     Sync->>Wal: UPDATE outbox_events SET status = 'Sent'
