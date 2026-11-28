@@ -1,77 +1,62 @@
-# GateSight — Roadmap de Implementação, Testes & Observabilidade
+# GateSight — Implementation Roadmap, Packages & Observability
 
-Plano de execução enxuto em **3 fases incrementais**, com critérios claros de conclusão (*Definition of Done*) para cada etapa.
+Three-phase incremental delivery plan and OpenTelemetry metrics catalog. All three phases are completed and verified.
 
 ---
 
-## 1. Pacotes NuGet Previstos (Enxutos e Justificados)
+## 1. NuGet Dependency Matrix
 
-| Projeto | Pacotes | Motivo |
+| Project | Packages | Justification |
 | :--- | :--- | :--- |
-| `GateSight.Domain` | *(nenhum)* | Domínio 100% puro, testável sem I/O. |
-| `GateSight.Application` | `Microsoft.Extensions.Logging.Abstractions`, `Microsoft.Extensions.Options` | Abstrações leves de pipeline e logging. |
-| `GateSight.Inference` | `Microsoft.ML.OnnxRuntime`, `SixLabors.ImageSharp` *(ou decoder leve dedicado)* | Inferência ONNX embarcada e manipulação/renderização de frames sintéticos. |
-| `GateSight.Storage` | `Microsoft.Data.Sqlite` | Driver nativo SQLite sem peso de ORM para commits WAL ultra-rápidos. |
-| `GateSight.Edge.Api` | `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.Prometheus.AspNetCore`, `Microsoft.AspNetCore.OpenApi` | Métricas Prometheus, OpenAPI nativo .NET 10 e Minimal APIs. |
-| `GateSight.UnitTests` | `xunit`, `Microsoft.NET.Test.Sdk`, `FluentAssertions` *(ou Assert nativo)* | Testes rápidos e determinísticos com `FakeTimeProvider`. |
-| `GateSight.IntegrationTests` | `xunit`, `Microsoft.AspNetCore.Mvc.Testing` | Testes ponta a ponta com SQLite em arquivo temporário e HTTP mock. |
-| `GateSight.Benchmarks` | `BenchmarkDotNet` | Medição real de latência e `Allocated Bytes` (`[MemoryDiagnoser]`). |
+| `GateSight.Domain` | *(none)* | Pure zero-dependency domain model. |
+| `GateSight.Application` | `Microsoft.Extensions.Logging.Abstractions`, `Microsoft.Extensions.Options` | Lightweight logging and options abstractions. |
+| `GateSight.Inference` | `Microsoft.ML.OnnxRuntime`, `Microsoft.Extensions.Hosting.Abstractions` | Embedded ONNX inference and warm-up hosted service (PNG encoding uses built-in .NET `ZLibStream` with zero third-party image dependencies). |
+| `GateSight.Storage` | `Microsoft.Data.Sqlite`, `SQLitePCLRaw.lib.e_sqlite3` | Native SQLite WAL driver without ORM overhead. |
+| `GateSight.Edge.Api` | `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.Prometheus.AspNetCore`, `Microsoft.AspNetCore.OpenApi` | Prometheus scraping, OpenAPI 3.x, and Minimal APIs. |
+| `GateSight.UnitTests` | `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `Microsoft.Extensions.TimeProvider.Testing`, `coverlet.collector` | Deterministic unit, ONNX Runtime, Black-Box, and White-Box tests with Cobertura coverage. |
+| `GateSight.IntegrationTests` | `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `Microsoft.AspNetCore.Mvc.Testing`, `Microsoft.Extensions.TimeProvider.Testing`, `coverlet.collector` | Integration, System, Acceptance (UAT), Smoke, Contract, Chaos, Non-Functional, and Regression suites. |
+| `GateSight.Benchmarks` | `BenchmarkDotNet` | Microbenchmark latency and managed allocation profiling (`[MemoryDiagnoser]`). |
 
 ---
 
-## 2. Roadmap Detalhado em 3 Fases
+## 2. Delivery Checklist
 
-### Fase 1 — Fundação, Domínio Low-GC, Consenso & Benchmarks
-- [x] Inicializar Git, `.gitignore`, `Directory.Build.props` (`net10.0`, `Nullable=enable`, `TreatWarningsAsErrors=true`) e `GateSight.sln`.
-- [x] Criar todos os projetos em `src/` e `tests/` com as referências respeitando o grafo de dependências.
-- [x] Implementar `MercosulPlateNormalizer` em `ReadOnlySpan<char>` + `stackalloc` (Mercosul + Padrão Antigo + tabela de correção posicional + penalidade de confiança).
-- [x] Implementar `MultiFrameConsensusAggregator` (janela deslizante com `TimeProvider`, votação ponderada por confiança e *fast-track*).
-- [x] Implementar `AntiPassbackGuard` (cooldown por `(GateId, Plate)` com `TimeProvider` e limpeza de expirados).
-- [x] Implementar `FrozenPolicyCache` (`FrozenDictionary` + `Volatile.Read` / `Interlocked.Exchange`) e `GateDecisionEngine`.
-- [x] Escrever suíte de **testes unitários** cobrindo todos os casos de borda (correção OCR, confusão na posição 4, empates no consenso, expiração de janela, anti-passback, blacklist, swap concorrente do L1).
-- [x] Criar `GateSight.Benchmarks` com **BenchmarkDotNet** validando `0 B` alocados em placas inválidas e tempo sub-microssegundo no normalizador + lookup L1.
+### Phase 1 — Foundation, Low-GC Domain, Consensus & Benchmarks
+- [x] Initialize Git, `.gitignore`, `Directory.Build.props` (`net10.0`, C# 14, `Nullable=enable`, `TreatWarningsAsErrors=true`), and `GateSight.sln`.
+- [x] Scaffold all 8 projects respecting strict layer dependency boundaries.
+- [x] Implement `MercosulPlateNormalizer` (`ReadOnlySpan<char>` + `stackalloc`, Mercosul + Legacy + positional OCR table + confidence penalty).
+- [x] Implement `MultiFrameConsensusAggregator` (sliding window with `TimeProvider`, confidence-weighted voting, tie protection, fast-track).
+- [x] Implement `AntiPassbackGuard` (per `(GateId, Plate)` cooldown with `TimeProvider` and expiration purge).
+- [x] Implement `FrozenPolicyCache` (`FrozenDictionary` + `Volatile.Read` / `Interlocked.Exchange`) and `GateDecisionEngine`.
+- [x] Write comprehensive unit tests and `GateSight.Benchmarks` baseline ([BENCHMARKS-PHASE1.md](BENCHMARKS-PHASE1.md)).
 
-**Definition of Done (Fase 1):** `dotnet build` sem warnings, `dotnet test` 100% verde e relatório inicial do `BenchmarkDotNet` salvo/validado em [docs/BENCHMARKS-PHASE1.md](BENCHMARKS-PHASE1.md).
+### Phase 2 — Embedded ONNX Runtime & SQLite WAL Offline-First
+- [x] Implement `RgbToTensorPreprocessor` (`ArrayPool<float>`, `Span<byte>`, precomputed `stackalloc` X-offsets, guaranteed return in `Dispose`/`finally`).
+- [x] Implement in-place `NonMaxSuppression` (`Span<Detection>`) and `CtcGreedyDecoder`.
+- [x] Implement `OnnxSessionPool`, `OnnxAnprEngine`, `OnnxWarmupHostedService`, `SyntheticPlateFrameGenerator`, `Rgb24PngEncoder`, and `DeterministicAnprEngine`.
+- [x] Implement `SqliteEdgeStore` (`PRAGMA journal_mode=WAL`, dedicated serialized writer connection, automatic schema creation, atomic single-transaction `passage + outbox`).
+- [x] Implement `GateProcessingPipeline`, `FrameIngestionChannel` (`BoundedChannel(DropOldest)`), `FrameConsumerWorker`, and per-stage `Stopwatch.GetTimestamp()` timings.
+- [x] Implement `OutboxSyncService`, `OutboxSyncWorker`, `NetworkFaultToggle`, and `SyncRetryPolicy` (exponential backoff + jitter, `DeadLetter`, immediate reconnect drain).
+- [x] Verify end-to-end WAL persistence, offline outages, process restart recovery, and HTTP 503 idempotent retries in integration tests.
 
----
-
-### Fase 2 — Inferência ONNX Runtime + SQLite WAL Offline-First
-- [x] Implementar `RgbToTensorPreprocessor` usando `ArrayPool<float>` e `Span<byte>` com devolução garantida em `finally`.
-- [x] Implementar `NonMaxSuppression` em `Span<Detection>` e `CtcGreedyDecoder`.
-- [x] Implementar `OnnxAnprEngine` (pool de `InferenceSession` + `OnnxWarmupHostedService`) e `SyntheticPlateFrameGenerator` + `DeterministicAnprEngine` (com injeção controlada de blur e confusão OCR).
-- [x] Implementar `SqliteEdgeStore` com `PRAGMA journal_mode=WAL`, criação automática de schema (`plate_policies`, `gate_passages`, `outbox_events`) e escrita atômica `passage + outbox` na mesma transação.
-- [x] Implementar `GateProcessingPipeline` com `BoundedChannel<FrameEnvelope>(DropOldest)` e medição individual por etapa via `Stopwatch.GetTimestamp()`.
-- [x] Implementar `OutboxSyncWorker` com `NetworkFaultToggle`, backoff exponencial com jitter, `DeadLetter` e drenagem imediata ao reconectar.
-- [x] Escrever **testes de integração** provando:
-  1. Pipeline completo gerando decisão + persistência WAL + outbox `Sent`;
-  2. Corte de rede (`offline = true`): cancela continua abrindo, eventos ficam `Pending` em disco;
-  3. Reinício do store (nova instância apontando para o mesmo `.db`) + reconexão: 100% dos eventos drenados sem duplicidade;
-  4. Falha HTTP 503 intermitente → retry com mesma `Idempotency-Key` → sucesso (e transição para `DeadLetter` após `max_attempts`).
-
-**Definition of Done (Fase 2):** testes unitários + integração 100% verdes, modo offline comprovado com persistência em disco e métricas por etapa coletadas.
+### Phase 3 — Edge API, Visual Simulator (`web/`), Observability, ISTQB Matrix & Operations
+- [x] Implement Minimal APIs (`/api/gate/*`, `/api/policies/*`, `/api/sync/*`, `/health/live`, `/health/ready`, `/openapi/v1.json`) with RFC 9457 `ProblemDetails` and optional `X-Api-Key`.
+- [x] Implement `SseEventStreamHub` (`/api/gate/stream`) with real-time events and per-client `DropOldest` backpressure.
+- [x] Implement `LocalSinkTarget` and `ParkMeshAllocationSyncTarget` with full HTTP failure/retry test coverage.
+- [x] Instrument `GateSight.Metrics` via `System.Diagnostics.Metrics` + OpenTelemetry Prometheus `/metrics`.
+- [x] Build zero-build visual console in `web/` (HTML5 Canvas 2D + SSE).
+- [x] Implement complete ISTQB test matrix (169 automated tests + Cobertura coverage), `tests/k6/` load/spike/chaos scripts, GitHub Actions CI, and Docker packaging ([TESTING-STRATEGY-AND-MATRIX.md](TESTING-STRATEGY-AND-MATRIX.md)).
 
 ---
 
-### Fase 3 — Edge API, Simulador Visual (`web/`), Observabilidade & Adaptador `ParkMesh`
-- [x] Implementar Minimal APIs (`/api/gate/*`, `/api/policies/*`, `/api/sync/*`, `/health/live`, `/health/ready`, `/openapi/v1.json`) com RFC 9457 `ProblemDetails` e `X-Api-Key` opcional.
-- [x] Implementar `SseEventStreamHub` (`/api/gate/stream`) com eventos em tempo real e reconexão limpa.
-- [x] Implementar `ParkMeshAllocationSyncTarget` (adaptador opcional para `POST /api/parking/allocations` com testes usando `HttpMessageHandler` mock).
-- [x] Instrumentar `System.Diagnostics.Metrics` + OpenTelemetry + endpoint Prometheus `/metrics`.
-- [x] Construir o console visual leve zero-build em `web/` (Canvas da câmera com *bounding box*, barras de consenso multi-frame, animação da cancela, breakdown visual `< 50ms`, botão **Cortar Rede / Reconectar** e log ao vivo).
-- [x] Executar validação final ponta a ponta (API + console visual + suíte completa de testes + benchmarks) e consolidar métricas reais no `README.md`.
+## 3. OpenTelemetry Metrics Catalog (`GateSight.Metrics`)
 
-**Definition of Done (Fase 3):** `dotnet run` sobe API + console visual funcionando *out-of-the-box*, testes unitários/integração verdes (80 unitários + 7 integração), métricas `/metrics` ativas e documentação final refletindo apenas números reais medidos.
-
----
-
-## 3. Catálogo de Métricas OpenTelemetry (`GateSight.Metrics`)
-
-| Métrica | Tipo | Labels | O que Mede |
+| Metric | Type | Labels | Description |
 | :--- | :---: | :--- | :--- |
-| `gatesight.pipeline.stage_duration_ms` | Histogram | `stage` (`preprocess`, `detect`, `ocr`, `decision`, `sqlite_commit`) | Latência P50/P95/P99 isolada por etapa. |
-| `gatesight.pipeline.total_duration_ms` | Histogram | `provider` (`onnx`, `synthetic`), `decision` | Latência total Edge ponta a ponta (alvo P95 `< 50ms`). |
-| `gatesight.decisions.total` | Counter | `gate_id`, `outcome`, `offline_mode` | Total de `Allow`, `DenyBlacklisted`, `DenyUnknown`, `DebounceIgnored`. |
-| `gatesight.frames.dropped_total` | Counter | `reason` (`backpressure`, `low_confidence`, `invalid_plate`) | Descartes no `BoundedChannel` e filtro de qualidade. |
-| `gatesight.ocr.corrections_total` | Counter | `format` (`mercosul`, `legacy`) | Quantidade de leituras salvas pela correção posicional Mercosul. |
-| `gatesight.outbox.pending` | ObservableGauge | — | Quantidade atual de eventos aguardando sincronização no SQLite WAL. |
-| `gatesight.outbox.sync_attempts_total` | Counter | `target`, `result` (`success`, `retry`, `dead_letter`) | Saúde da drenagem assíncrona. |
+| `gatesight.pipeline.stage_duration_ms` | Histogram | `stage` (`preprocess`, `detect`, `ocr`, `decision`, `sqlite_commit`) | Isolated P50/P95/P99 latency per pipeline stage. |
+| `gatesight.pipeline.total_duration_ms` | Histogram | `provider` (`onnx`, `synthetic`), `decision` | End-to-end edge latency (P95 target `< 50 ms`). |
+| `gatesight.decisions.total` | Counter | `gate_id`, `outcome`, `offline_mode` | Decision counts by outcome and connectivity mode. |
+| `gatesight.frames.dropped_total` | Counter | `reason` (`backpressure`, `low_confidence`, `invalid_plate`) | Frames discarded due to backpressure or quality filters. |
+| `gatesight.ocr.corrections_total` | Counter | `format` (`mercosul`, `legacy`) | Readings recovered by positional OCR correction. |
+| `gatesight.outbox.pending` | ObservableGauge | — | Pending outbox events currently queued in SQLite WAL. |
+| `gatesight.outbox.sync_attempts_total` | Counter | `target`, `result` (`success`, `retry`, `dead_letter`) | Asynchronous outbox delivery outcomes. |

@@ -1,98 +1,61 @@
-# GateSight — Contratos de API, SSE, Integração ParkMesh & Console Visual
+# GateSight — API Contracts, SSE Stream, ParkMesh Adapter & Visual Console
 
 ## 1. Minimal APIs (REST + RFC 9457 `ProblemDetails`)
 
-Todos os erros retornam `application/problem+json` (RFC 9457) com `traceId` e código estável. Endpoints administrativos/caos aceitam header opcional `X-Api-Key` quando configurado.
+All error responses return `application/problem+json` (RFC 9457) including a `traceId` extension field. Administrative and sync endpoints (`PUT/DELETE /api/policies/*`, `POST /api/sync/*`) enforce `X-Api-Key` when `Security:ApiKey` is configured.
 
-### 1.1. Processamento de Frames & Simulação de Cancela
+### 1.1. Gate Frame Processing & Simulation
 
-| Método | Rota | Objetivo | Respostas |
+| Method | Route | Description | Responses |
 | :---: | :--- | :--- | :---: |
-| `POST` | `/api/gate/frames` | Envia 1 frame (imagem base64/multipart ou frame sintético) para o pipeline ANPR. | `200 OK` / `400` |
-| `POST` | `/api/gate/simulate/vehicle` | Gera uma rajada realista de `N` frames (ex.: 4 frames, podendo incluir 1 borrado) para uma placa específica e executa o pipeline completo. | `200 OK` / `400` |
-| `POST` | `/api/gate/simulate/burst` | Simula passagem sequencial de `1..30` veículos mistos (autorizados, bloqueados, com ruído OCR) para benchmark ao vivo. | `200 OK` |
-| `GET` | `/api/gate/state` | Snapshot atual da cancela (`BarrierState`, modo offline, fila outbox, últimas passagens e métricas P50/P95/P99). | `200 OK` |
-| `GET` | `/api/gate/passages?limit=50` | Lista histórico de passagens persistidas no SQLite `WAL`. | `200 OK` |
+| `POST` | `/api/gate/frames` | Processes a single frame (`rgb24Base64` or `plateHint`) synchronously through the ANPR pipeline. | `200` / `400` |
+| `POST` | `/api/gate/frames/async` | Enqueues a frame into `FrameIngestionChannel` (`BoundedChannel(DropOldest)`) for background processing by `FrameConsumerWorker`. | `202` / `400` |
+| `POST` | `/api/gate/simulate/vehicle` | Generates a realistic `N`-frame burst (with optional blur and OCR confusion) and runs the full edge pipeline. | `200` / `400` |
+| `POST` | `/api/gate/simulate/burst` | Simulates `1..30` sequential mixed vehicles for live telemetry benchmarking. | `200` / `400` |
+| `GET` | `/api/gate/state` | Returns current barrier state, provider mode, offline flag, outbox counters, recent passages, and rolling P50/P95/P99 latency. | `200` |
+| `GET` | `/api/gate/passages?limit=50` | Lists persisted passages from SQLite `WAL`. | `200` |
+| `GET` | `/api/gate/stream` | Real-time Server-Sent Events (`text/event-stream`) feed. | `200` |
 
-#### Exemplo: `POST /api/gate/simulate/vehicle`
+### 1.2. Access Policies (SQLite WAL + Atomic L1 Swap)
 
-```json
-{
-  "gateId": "GATE-N1",
-  "plate": "ABC1D23",
-  "frameCount": 4,
-  "injectBlurryFrames": 1,
-  "injectOcrConfusion": true
-}
-```
-
-Resposta (`200 OK`):
-
-```json
-{
-  "gateId": "GATE-N1",
-  "framesProcessed": 4,
-  "consensusReached": true,
-  "plate": "ABC1D23",
-  "plateFormat": "Mercosul",
-  "decision": "Allow",
-  "barrierOpened": true,
-  "offlineQueued": false,
-  "confidence": 0.92,
-  "stageTimingsMs": {
-    "preprocess": 1.4,
-    "detect": 8.2,
-    "ocr": 5.1,
-    "consensusAndDecision": 0.08,
-    "sqliteCommit": 1.9,
-    "total": 16.68
-  },
-  "passageId": "019a2f3e-8b10-7c4d-9e11-2a3b4c5d6e7f"
-}
-```
-
-### 1.2. Políticas de Acesso (Cache L1 + SQLite)
-
-| Método | Rota | Objetivo | Respostas |
+| Method | Route | Description | Responses |
 | :---: | :--- | :--- | :---: |
-| `GET` | `/api/policies` | Lista todas as placas do snapshot L1 atual (`Authorized`, `Vip`, `Blacklisted`). | `200 OK` |
-| `PUT` | `/api/policies/{plate}` | Cadastra ou atualiza política de uma placa (persiste no SQLite e executa swap atômico no `FrozenDictionary`). | `200 OK` / `400` |
-| `DELETE` | `/api/policies/{plate}` | Remove política da placa e atualiza L1 atomicamente. | `204` / `404` |
+| `GET` | `/api/policies` | Lists active policies from the lock-free `FrozenPolicyCache` snapshot. | `200` |
+| `PUT` | `/api/policies/{plate}` | Validates and upserts a policy in SQLite WAL and atomically swaps the L1 snapshot. | `200` / `400` / `401` |
+| `DELETE` | `/api/policies/{plate}` | Deletes a policy from SQLite WAL and atomically swaps the L1 snapshot. | `204` / `401` / `404` |
 
-### 1.3. Resiliência Offline, Outbox & Observabilidade
+### 1.3. Offline Sync, Health & Observability
 
-| Método | Rota | Objetivo | Respostas |
+| Method | Route | Description | Responses |
 | :---: | :--- | :--- | :---: |
-| `POST` | `/api/sync/network-mode` | Alterna modo de rede simulado (`{"offline": true}` ou `{"offline": false}`). Ao religar, aciona drenagem imediata do outbox. | `200 OK` |
-| `GET` | `/api/sync/outbox` | Retorna contadores (`pending`, `sent`, `deadLetter`) e últimos eventos da fila. | `200 OK` |
-| `POST` | `/api/sync/drain` | Força ciclo imediato de drenagem do `OutboxSyncWorker`. | `202 Accepted` |
-| `POST` | `/api/sync/dead-letter/replay` | Reenfileira eventos `DeadLetter` para nova tentativa. | `200 OK` |
-| `GET` | `/api/gate/stream` | **Server-Sent Events (SSE)** em tempo real para o console visual. | `text/event-stream` |
-| `GET` | `/metrics` | Métricas Prometheus (OpenTelemetry). | `200 OK` |
-| `GET` | `/health/live` | Liveness probe do processo Edge. | `200 OK` |
-| `GET` | `/health/ready` | Readiness probe (SQLite WAL acessível + ONNX/Synthetic engine aquecido + L1 carregado). | `200` / `503` |
+| `POST` | `/api/sync/network-mode` | Toggles simulated outage (`{"offline": true|false}`); reconnecting triggers immediate outbox drain. | `200` / `401` |
+| `GET` | `/api/sync/outbox?limit=50` | Returns `pending`, `sent`, `deadLetter` counts and recent outbox messages. | `200` |
+| `POST` | `/api/sync/drain` | Signals `OutboxSyncWorker` for immediate drain. | `202` / `401` |
+| `POST` | `/api/sync/dead-letter/replay` | Resets `DeadLetter` events back to `Pending` and signals immediate retry. | `200` / `401` |
+| `GET` | `/metrics` | OpenTelemetry Prometheus exposition endpoint. | `200` |
+| `GET` | `/openapi/v1.json` | Native .NET 10 OpenAPI document. | `200` |
+| `GET` | `/health/live` | Process liveness probe. | `200` |
+| `GET` | `/health/ready` | Readiness probe verifying ANPR warm-up, SQLite `WAL` mode, and L1 cache initialization. | `200` / `503` |
 
 ---
 
-## 2. Catálogo de Eventos SSE (`/api/gate/stream`)
+## 2. SSE Event Catalog (`/api/gate/stream`)
 
-Escolhemos **SSE (Server-Sent Events)** em vez de WebSockets/SignalR porque o fluxo da cancela para o monitor visual é unidirecional (servidor → navegador), funciona nativamente em qualquer browser sem biblioteca cliente e reconecta automaticamente.
+Server-Sent Events provide unidirectional server-to-browser streaming with automatic browser reconnection and per-subscriber `DropOldest` backpressure:
 
-| Evento SSE | Payload Resumido | Uso no Console Visual |
+| SSE Event | Payload Fields | Console Purpose |
 | :--- | :--- | :--- |
-| `frame.processed` | `{ gateId, frameIndex, rawOcr, normalizedPlate, confidence, bbox, imageDataUrl, timingsMs }` | Desenha o frame + *bounding box* verde/âmbar no Canvas e mostra leitura bruta vs. corrigida. |
-| `consensus.updated` | `{ gateId, candidates: [{ plate, votes, weightedScore }], status }` | Atualiza barras de votação multi-frame ao vivo. |
-| `gate.decision` | `{ passageId, gateId, plate, decision, barrierState, offlineMode, totalLatencyMs }` | Anima a cancela abrindo/negando e insere linha no log de passagens. |
-| `sync.state` | `{ offlineSimulated, pendingCount, sentCount, deadLetterCount, lastSyncedEventId, targetMode }` | Atualiza badge `ONLINE / OFFLINE (WAL)` e contador da fila drenando em tempo real. |
-| `metrics.tick` | `{ p50Ms, p95Ms, p99Ms, stageAveragesMs, fps, totalAllowed, totalDenied, totalDebounced }` | Atualiza os cards de latência e contadores operacionais. |
+| `frame.processed` | `gateId, frameIndex, rawOcr, normalizedPlate, plateFormat, correctionCount, confidence, bbox, imageDataUrl, timingsMs` | Renders frame + detection bounding box on HTML5 Canvas and raw vs. corrected OCR strip. |
+| `consensus.updated` | `gateId, status, winningPlate, isFastTrack, candidates[{ plate, votes, weightedScore, averageConfidence }]` | Updates live sliding-window candidate bars. |
+| `gate.decision` | `passageId, gateId, plate, plateFormat, vehicleType, decision, reason, barrierState, barrierOpened, offlineMode, confidence, votesCount, totalLatencyMs, decidedAtUtc` | Animates barrier arm and prepends row to passage audit log. |
+| `sync.state` | `offlineSimulated, pendingCount, sentCount, deadLetterCount, targetMode` | Updates online/offline badge and outbox counters in real time. |
+| `metrics.tick` | `p50Ms, p95Ms, p99Ms, stageAveragesMs, framesProcessed, totalAllowed, totalDenied, totalDebounced, totalCorrections` | Updates latency cards and stacked sub-50ms stage bar. |
 
 ---
 
-## 3. Integração Opcional Plug-and-Play com o `ParkMesh`
+## 3. Optional `ParkMesh` Integration (`ParkMeshAllocationSyncTarget`)
 
-O `GateSight` funciona 100% standalone usando `LocalSinkTarget` por padrão (`Sync:Target = "LocalSink"`).
-
-Quando o operador quiser demonstrar a **dupla `GateSight` + `ParkMesh` rodando junta**, basta configurar no `appsettings.json`:
+By default GateSight runs standalone with `"Sync:Target": "LocalSink"`. To forward admitted vehicles to `ParkMesh`:
 
 ```json
 {
@@ -101,7 +64,7 @@ Quando o operador quiser demonstrar a **dupla `GateSight` + `ParkMesh` rodando j
     "ParkMesh": {
       "BaseUrl": "http://localhost:5150",
       "TenantId": "shopping-norte",
-      "ApiKey": "dev-secret-if-configured",
+      "ApiKey": "optional-api-key",
       "DefaultLeaseSeconds": 90,
       "TimeoutMs": 2000
     }
@@ -109,54 +72,25 @@ Quando o operador quiser demonstrar a **dupla `GateSight` + `ParkMesh` rodando j
 }
 ```
 
-### Tradução Automática no `ParkMeshAllocationSyncTarget`
-
-Quando o `OutboxSyncWorker` drena um evento `VehicleAdmitted`:
-
-- **Entrada (`GateSight` Outbox):**
+- **HTTP Request:** `POST {BaseUrl}/api/parking/allocations`
+- **Headers:** `X-Tenant-Id`, `Idempotency-Key`, and optional `X-Api-Key`
+- **Payload:**
   ```json
   {
-    "eventId": "evt_019a2f3e...",
     "gateId": "GATE-N1",
-    "plate": "ABC1D23",
+    "vehicleSessionId": "GS-ABC1D23-019a2f3e",
     "vehicleType": "EV",
-    "confidence": 0.94,
-    "decision": "Allow",
-    "capturedAtUtc": "2026-11-27T22:25:00Z"
+    "leaseSeconds": 90
   }
   ```
-- **Saída (`POST {BaseUrl}/api/parking/allocations` no `ParkMesh`):**
-  - Headers: `X-Tenant-Id: shopping-norte`, `X-Api-Key: ...`
-  - Body:
-    ```json
-    {
-      "gateId": "GATE-N1",
-      "vehicleSessionId": "GS-ABC1D23-019a2f3e",
-      "vehicleType": "EV",
-      "leaseSeconds": 90
-    }
-    ```
-- **Idempotência ponta a ponta:** como o `ParkMesh` já trata retries idempotentes por `(TenantId, VehicleSessionId)`, reenvios do `OutboxSyncWorker` após falhas transitórias de rede **nunca criam alocações duplicadas**.
+- **Response handling:** `2xx` and `409 Conflict` mark the outbox row `Sent`; `408`/`429`/`5xx`/timeouts schedule exponential backoff retry; other `4xx` or malformed payloads transition to `DeadLetter`. `VehicleDenied` events remain audited locally without allocating a ParkMesh bay.
 
 ---
 
-## 4. Especificação do Console Visual Leve (`web/`)
+## 4. Zero-Build Visual Simulator (`web/`)
 
-Seguindo o mesmo padrão limpo do `ParkMesh`, `web/` é um simulador visual **zero-build** (HTML5 + CSS + Vanilla JS modular) servido diretamente pelo `GateSight.Edge.Api` em `http://localhost:5250`:
-
-### Layout Sugerido (4 Blocos Limpos)
-1. **Viewport da Câmera & Cancela (Canvas 2D):**
-   - Exibe o frame da placa capturada com retângulo de detecção (*bounding box*), texto OCR bruto (`A8C-1D23`) → normalizado (`ABC1D23 • Mercosul`) e barra de confiança.
-   - Animação visual clara da haste da cancela (`FECHADA` em âmbar, `ABERTA` em verde, `BLOQUEADA` em vermelho).
-2. **Painel de Consenso Multi-Frame & Controles de Teste:**
-   - Mostra os votos de cada frame da janela atual (`3/3 votos • score 2.71`).
-   - Botões de ação direta:
-     - **Carro Autorizado (Mercosul)**
-     - **Placa Bloqueada (Blacklist)**
-     - **Rajada com Frame Borrado + Confusão OCR** *(prova o consenso + corretor Mercosul)*
-     - **Testar Anti-Passback (Mesmo Carro 2×)**
-     - **Toggle Cortar Rede (Modo Offline WAL)** / **Reconectar & Drenar Outbox**
-3. **Telemetria de Latência Sub-50ms:**
-   - Barras horizontais empilhadas mostrando cada etapa (`Preprocess`, `Detect`, `OCR`, `Decision`, `SQLite WAL`) em relação à linha de corte de `50ms`, mais P50/P95/P99 globais.
-4. **Status Offline-First & Log de Passagens:**
-   - Badge de conectividade (`ONLINE` vs `OFFLINE — SQLite WAL`), contador `Outbox Pending / Sent / DeadLetter` e tabela das últimas passagens.
+Served directly by `GateSight.Edge.Api` at `http://localhost:5250/` (`index.html`, `styles.css`, `gate-canvas.js`, `app.js`):
+1. **Camera Feed & Barrier Actuator:** Live rendered plate frame, bounding box overlay, raw vs. normalized OCR readout, and animated barrier arm (`CLOSED`, `OPEN`, `DENIED`).
+2. **Multi-Frame Consensus & Controls:** Live candidate score bars plus one-click buttons for Authorized, Blacklisted, Blur + OCR Confusion, Anti-Passback (`2×`), 10-Vehicle Burst, Custom Plate, and Network Outage Toggle.
+3. **Sub-50ms Latency Budget:** Stacked horizontal stage bar (`Preprocess`, `Detect`, `OCR`, `Decision`, `SQLite WAL`) against a 50 ms ceiling plus live P50/P95/P99 and OCR corrections KPIs.
+4. **Offline-First SQLite WAL & Audit Table:** Live `Pending / Sent / DLQ` outbox counters and real-time passage history.

@@ -1,60 +1,58 @@
-# GateSight — Arquitetura do Sistema
+# GateSight — System Architecture
 
-## 1. Princípio Central: Single-Node Edge, Offline-First
+## 1. Core Principle: Single-Node Edge, Offline-First
 
-Diferente de um motor central de estacionamento (como o `ParkMesh`, que enxerga todas as vagas e coordena sensores distribuídos via MQTT/Redis/PostgreSQL), o **`GateSight` roda fisicamente na cancela (Edge Node)**.
+Unlike a central parking router that maintains global bay state across distributed brokers, **GateSight executes physically at the barrier (Edge Node)**.
 
-Essa topologia impõe três requisitos inegociáveis:
-1. **Autonomia total sem rede:** a decisão de abrir ou negar a cancela **nunca** faz chamada HTTP/RPC síncrona para a nuvem ou para o servidor central.
-2. **Latência determinística (sub-50ms no hot path):** todo o processamento entre a chegada do frame e o comando de abertura precisa acontecer dentro do mesmo processo, com controle rígido de alocações e sem locks pesados.
-3. **Durabilidade local resistente a queda de energia:** eventos de passagem e fila de sincronização são persistidos em disco via **SQLite em modo `WAL`**, nunca apenas em memória volátil.
+This topology enforces three non-negotiable invariants:
+1. **Zero network dependency on the critical path:** Barrier admission decisions never perform synchronous HTTP/RPC calls to external services.
+2. **Deterministic sub-50ms hot path:** Preprocessing, inference, plate normalization, multi-frame consensus, L1 policy lookup, and local persistence execute in-process with strict allocation discipline.
+3. **Power-loss resilient local durability:** Passages and downstream sync events are committed atomically to disk via **SQLite `WAL`**, never kept exclusively in volatile memory.
 
 ---
 
-## 2. Diagrama de Arquitetura de Componentes
+## 2. Component Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Input ["Entrada de Frames"]
-        LiveCam["Câmera IP / RTSP (Opcional)"]
-        SynthGen["SyntheticPlateFrameGenerator (Testes / Demo / CI)"]
-        HttpIngest["POST /api/gate/frames ou /burst"]
+    subgraph Input ["Frame Ingestion"]
+        HttpSync["POST /api/gate/frames & /simulate/*"]
+        HttpAsync["POST /api/gate/frames/async (202 Accepted)"]
+        SynthGen["SyntheticPlateFrameGenerator (Test / Demo / CI)"]
     end
 
     subgraph EdgeHost ["GateSight.Edge.Api (.NET 10 Single Process)"]
-        Channel["BoundedChannel<FrameEnvelope> (DropOldest Backpressure)"]
+        Channel["FrameIngestionChannel (BoundedChannel DropOldest)"]
+        Consumer["FrameConsumerWorker (BackgroundService)"]
 
-        subgraph HotPath ["Caminho Crítico Sub-50ms (Low-GC)"]
-            Pre["FramePreprocessor (ArrayPool / Span)"]
-            Onnx["OnnxAnprEngine (Session Pool + Warm-up)"]
-            Norm["MercosulPlateNormalizer (ReadOnlySpan<char>)"]
-            Cons["MultiFrameConsensusAggregator (Janela 400ms)"]
+        subgraph HotPath ["Sub-50ms Low-GC Hot Path"]
+            Pre["RgbToTensorPreprocessor (ArrayPool / Span)"]
+            Inf["OnnxAnprEngine / DeterministicAnprEngine"]
+            Norm["MercosulPlateNormalizer (ReadOnlySpan)"]
+            Cons["MultiFrameConsensusAggregator (450ms Window)"]
             Dec["GateDecisionEngine (L1 FrozenDictionary + Anti-Passback)"]
         end
 
-        subgraph SideEffects ["Efeitos Colaterais Desacoplados"]
-            Barrier["IBarrierActuator (Simulado / Hardware)"]
-            Sse["GateEventBroadcaster (SSE /api/gate/stream)"]
-            Sqlite["SQLite WAL Store (gate_passages + outbox_events + plate_policies)"]
-            Metrics["OpenTelemetry Metrics (Histograms P50/P95/P99)"]
+        subgraph SideEffects ["Decoupled Side Effects"]
+            Barrier["IBarrierActuator (Simulated / Hardware)"]
+            Sse["SseEventStreamHub (/api/gate/stream)"]
+            Sqlite["SqliteEdgeStore (WAL: gate_passages + outbox_events + plate_policies)"]
+            Metrics["PipelineMetrics (OpenTelemetry /metrics)"]
         end
 
-        subgraph BgWorkers ["Background Workers"]
-            SyncWorker["OutboxSyncWorker (Backoff Exponencial + Jitter)"]
-            PolicyRefresher["PolicySnapshotRefresher (Atomic Swap L1)"]
-        end
+        SyncWorker["OutboxSyncWorker (Exponential Backoff + Jitter)"]
     end
 
-    subgraph Downstream ["Sistemas Externos (Desacoplados)"]
-        LocalSink["Local Audit Receiver (Modo Standalone)"]
-        ParkMesh["ParkMesh API (POST /api/parking/allocations)"]
+    subgraph Downstream ["Downstream Targets (Decoupled)"]
+        LocalSink["LocalSinkTarget (Standalone Default)"]
+        ParkMesh["ParkMeshAllocationSyncTarget (POST /api/parking/allocations)"]
     end
 
-    LiveCam --> Channel
-    SynthGen --> Channel
-    HttpIngest --> Channel
+    HttpAsync --> Channel --> Consumer --> Pre
+    HttpSync --> Pre
+    SynthGen --> Pre
 
-    Channel --> Pre --> Onnx --> Norm --> Cons --> Dec
+    Pre --> Inf --> Norm --> Cons --> Dec
 
     Dec --> Barrier
     Dec --> Sse
@@ -63,67 +61,64 @@ flowchart TD
 
     Sqlite --> SyncWorker
     SyncWorker --> LocalSink
-    SyncWorker -. "Adaptador Opcional" .-> ParkMesh
-    PolicyRefresher --> Sqlite
-    PolicyRefresher --> Dec
+    SyncWorker -. "Optional Adapter" .-> ParkMesh
 ```
 
 ---
 
-## 3. Estrutura da Solution (`GateSight.sln`)
+## 3. Solution Structure (`GateSight.sln`)
 
 ```text
 GateSight/
 ├── Directory.Build.props                    # net10.0, C# 14, Nullable=enable, TreatWarningsAsErrors=true
 ├── GateSight.sln
+├── Dockerfile                               # Multi-stage .NET 10 container with /app/data and /app/models
+├── docker-compose.yml                       # Edge node + optional Prometheus and k6 profiles
+├── .github/workflows/ci.yml                 # Automated build, ISTQB test slices, and coverage upload
 ├── src/
-│   ├── GateSight.Domain/                    # Núcleo puro (zero dependências externas)
-│   │   ├── Plates/                          # LicensePlate, PlateFormat (Mercosul/Legacy), MercosulPlateNormalizer
-│   │   ├── Consensus/                       # FrameObservation, ConsensusResult, MultiFrameConsensusAggregator
-│   │   ├── Policies/                        # PlatePolicy, AccessRule, VehicleCategory, AntiPassbackGuard
-│   │   ├── Decisions/                       # GateDecision, DecisionReason, GateDecisionEngine, BarrierState
-│   │   └── Events/                          # VehicleAdmittedEvent, OutboxMessage, StageTimings
+│   ├── GateSight.Domain/                    # Pure domain core (zero NuGet dependencies)
+│   │   ├── Plates/                          # LicensePlate, PlateFormat, MercosulPlateNormalizer
+│   │   ├── Consensus/                       # BoundingBox, FrameObservation, ConsensusResult, MultiFrameConsensusAggregator
+│   │   ├── Policies/                        # PlatePolicy, AccessRule, VehicleType, GateMode, IPolicyLookup, AntiPassbackGuard
+│   │   ├── Decisions/                       # GateDecision, DecisionOutcome, DecisionReason, BarrierState, GateDecisionEngine
+│   │   └── Events/                          # StageTimings, OutboxMessage, VehicleAdmittedEvent, VehicleDeniedEvent
 │   │
-│   ├── GateSight.Application/               # Orquestração, portas/interfaces e pipelines
+│   ├── GateSight.Application/               # Ports, pipelines, metrics, and sync orchestration
 │   │   ├── Abstractions/                    # IAnprEngine, IPolicyCache, IEdgeStorage, IBarrierActuator, ISyncTarget
-│   │   ├── Pipeline/                        # GateProcessingPipeline, FrameIngestionChannel, PipelineMetrics
-│   │   ├── Sync/                            # OutboxSyncService, NetworkFaultToggle, SyncRetryPolicy
-│   │   └── Contracts/                       # DTOs de API, eventos SSE e payload VehicleAdmitted
+│   │   ├── Pipeline/                        # FrameIngestionChannel, GateProcessingPipeline, PipelineMetrics
+│   │   └── Sync/                            # NetworkFaultToggle, SyncRetryPolicy, OutboxSyncService
 │   │
-│   ├── GateSight.Inference/                 # Visão computacional, ONNX Runtime & buffers Low-GC
-│   │   ├── Preprocessing/                   # RgbToTensorPreprocessor (ArrayPool<float>, Span<byte>)
-│   │   ├── Onnx/                            # OnnxSessionPool, OnnxAnprEngine, OnnxWarmupHostedService
-│   │   ├── Postprocessing/                  # NonMaxSuppression (Span<T>), CtcGreedyDecoder
-│   │   └── Synthetic/                       # SyntheticPlateFrameGenerator, DeterministicAnprEngine
+│   ├── GateSight.Inference/                 # Embedded ONNX Runtime, Low-GC buffers, and synthetic engine
+│   │   ├── Preprocessing/                   # RgbToTensorPreprocessor (ArrayPool<float>, stackalloc X-offsets)
+│   │   ├── Onnx/                            # OnnxInferenceOptions, OnnxSessionPool, OnnxAnprEngine, OnnxWarmupHostedService
+│   │   ├── Postprocessing/                  # NonMaxSuppression (in-place Span<Detection>), CtcGreedyDecoder
+│   │   └── Synthetic/                       # SyntheticPlateFrameGenerator, Rgb24PngEncoder, DeterministicAnprEngine
 │   │
-│   ├── GateSight.Storage/                   # Persistência Edge Offline-First & Cache L1
-│   │   ├── Sqlite/                          # SqliteConnectionFactory (WAL pragmas), SchemaInitializer, SqliteEdgeStore
+│   ├── GateSight.Storage/                   # Offline-first disk persistence and L1 cache
+│   │   ├── Sqlite/                          # SqliteStorageOptions, SqliteConnectionFactory, SchemaInitializer, SqliteEdgeStore
 │   │   └── Cache/                           # FrozenPolicyCache (Volatile.Read / Interlocked.Exchange)
 │   │
-│   └── GateSight.Edge.Api/                  # Host executável (.NET 10 Minimal API)
-│       ├── Endpoints/                       # GateEndpoints, PolicyEndpoints, ChaosEndpoints, HealthEndpoints
+│   └── GateSight.Edge.Api/                  # Executable .NET 10 host
+│       ├── Endpoints/                       # GateEndpoints, PolicyEndpoints, SyncEndpoints, HealthEndpoints, ApiKeyEndpointFilter
+│       ├── Services/                        # EdgeBootstrapHostedService, GateOrchestratorService, SimulatedBarrierActuator
 │       ├── Streaming/                       # SseEventStreamHub (/api/gate/stream)
 │       ├── Workers/                         # FrameConsumerWorker, OutboxSyncWorker
 │       ├── Integrations/                    # LocalSinkTarget, ParkMeshAllocationSyncTarget
-│       └── Program.cs                       # DI, OpenTelemetry, Static Files (web/), Warm-up
+│       └── Program.cs                       # Deferred IConfiguration DI, OpenTelemetry, OpenAPI, Static Files
 │
 ├── tests/
-│   ├── GateSight.UnitTests/                 # Domínio, normalizador, consenso, anti-passback, NMS, cache swap
-│   ├── GateSight.IntegrationTests/          # Pipeline completo, SQLite WAL crash/offline, SSE, API + ParkMesh mock
-│   └── GateSight.Benchmarks/                # BenchmarkDotNet (alocações + latência hot path)
+│   ├── GateSight.UnitTests/                 # Unit, real ONNX Runtime, Black-Box, and White-Box suites
+│   ├── GateSight.IntegrationTests/          # Integration, System, Acceptance (UAT), Smoke, Contract, Chaos, NFR, Regression
+│   ├── GateSight.Benchmarks/                # BenchmarkDotNet latency and allocation suite
+│   └── k6/                                  # Smoke, load, 40-VU spike, and offline-WAL chaos scripts
 │
-├── web/                                     # Console visual leve zero-build (HTML5 Canvas + SSE)
-│   ├── index.html
-│   ├── styles.css
-│   ├── app.js
-│   └── gate-canvas.js
-│
-├── models/                                  # Modelos ONNX locais (ou baixados sob demanda via script) + README
-├── docs/                                    # Documentação arquitetural e ADRs
-└── README.md
+├── web/                                     # Zero-build HTML5 Canvas + SSE visual console
+├── models/                                  # Plug-and-play local ONNX models directory
+├── deploy/                                  # Prometheus scrape configuration
+└── docs/                                    # Architecture, domain, storage, API, ADRs, benchmarks, and test matrix
 ```
 
-### Regras Estritas de Dependência
+### Strict Dependency Boundaries
 
 ```mermaid
 flowchart BT
@@ -143,31 +138,29 @@ flowchart BT
     Api --> Stor
 ```
 
-- **`GateSight.Domain`** não referencia **nenhum** pacote NuGet (nem `Microsoft.Data.Sqlite`, nem `OnnxRuntime`, nem `ASP.NET Core`). Tudo é C# puro com `Span<T>`, `TimeProvider` e tipos imutáveis.
-- **`GateSight.Application`** define as abstrações (`IAnprEngine`, `IEdgeStorage`, `ISyncTarget`, `IPolicyCache`) e coordena o fluxo sem conhecer detalhes de SQLite ou ONNX.
-- **`GateSight.Inference`** e **`GateSight.Storage`** nunca se referenciam entre si; são compostos apenas no `GateSight.Edge.Api`.
+- `GateSight.Domain` references zero external NuGet packages.
+- `GateSight.Application` owns all port interfaces and orchestration without referencing SQLite or ONNX Runtime.
+- `GateSight.Inference` and `GateSight.Storage` never reference each other; composition happens solely in `GateSight.Edge.Api`.
 
 ---
 
-## 4. Modelo de Concorrência & Backpressure
+## 4. Concurrency & Backpressure Model
 
-| Componente | Mecanismo | Motivo |
+| Component | Mechanism | Rationale |
 | :--- | :--- | :--- |
-| **Ingestão de Frames** | `BoundedChannel<FrameEnvelope>` (`Capacity = 16`, `FullMode = DropOldest`) | Em uma câmera de 30 FPS, se um frame atrasar, **processar um frame antigo é pior do que descartá-lo** — a cancela sempre quer o frame mais recente. |
-| **Inferência ONNX** | `ObjectPool` / pool fixo de `InferenceSession` (tamanho = `1..2`) | `InferenceSession` não deve ser recriado por request; reutilizar sessões pré-aquecidas evita latência de inicialização e contenção de memória. |
-| **Buffers de Imagem/Tensor** | `ArrayPool<byte>.Shared` e `ArrayPool<float>.Shared` com `try/finally Return` | Elimina alocações na Large Object Heap (LOH > 85KB) e mantém Gen2 praticamente zerado. |
-| **Cache L1 de Políticas** | `FrozenDictionary<string, PlatePolicy>` trocado via `Interlocked.Exchange` | Leitura 100% *lock-free* em nanosegundos no hot path; atualizações de whitelist/blacklist montam um novo snapshot em background e trocam o ponteiro atomicamente. |
-| **Consenso & Anti-Passback** | Estado particionado por `GateId` com `System.Threading.Lock` (.NET 9+/10) | Contenção mínima (uma cancela processa 1 veículo por vez) com proteção segura contra chamadas concorrentes de API/simulador. |
-| **SQLite WAL** | 1 *writer* serializado (ou `busy_timeout=3000`) + múltiplos *readers* concorrentes | `WAL` permite leituras simultâneas (SSE/API/OutboxSync) enquanto novas passagens são gravadas sem `SQLITE_BUSY`. |
+| **Async Frame Ingestion** | `BoundedChannel<FrameEnvelope>` (`Capacity = 16`, `DropOldest`) + `FrameConsumerWorker` | Under camera bursts, processing stale frames is worse than dropping them; pooled buffers are released on drop and counted via `gatesight.frames.dropped_total`. |
+| **ONNX Inference** | Fixed `OnnxSessionPool` (`SemaphoreSlim` + `ConcurrentQueue<InferenceSession>`) | Avoids per-request session allocation and keeps ONNX arena memory stable after startup warm-up. |
+| **Tensor Buffers** | `ArrayPool<float>.Shared` via `RentedTensorBuffer : IDisposable` | Eliminates LOH (>85 KB) allocations and keeps Gen2 GC pressure near zero. |
+| **L1 Policy Cache** | `FrozenDictionary<string, PlatePolicy>` + `Volatile.Read` / `Interlocked.Exchange` | Lock-free nanosecond lookups on the hot path; writes build an immutable replacement off the hot path. |
+| **Consensus & Anti-Passback** | State partitioned by `GateId` with `System.Threading.Lock` | Minimal contention across lanes while guaranteeing thread safety under concurrent API traffic. |
+| **SQLite WAL** | Dedicated serialized writer connection (`SemaphoreSlim(1, 1)`) + concurrent WAL readers | Eliminates per-commit WAL pragma overhead and prevents `SQLITE_BUSY` under concurrent reads/writes. |
 
 ---
 
-## 5. Guardrails Anti-Overengineering (O que NÃO Entrará)
+## 5. Explicit Non-Goals (Anti-Overengineering Guardrails)
 
-Para manter o `GateSight` fiel a um nó de borda real e fácil de rodar localmente com **um único `dotnet run`**:
-
-- **Sem microsserviços:** tudo roda no processo `GateSight.Edge.Api`.
-- **Sem Redis, RabbitMQ ou PostgreSQL na borda:** Edge de verdade usa memória local (`FrozenDictionary`) + armazenamento embarcado em disco (`SQLite WAL`).
-- **Sem Keycloak/OAuth pesado:** autenticação opcional via header `X-Api-Key` simples para endpoints administrativos/simulação.
-- **Sem framework frontend (React/Angular/Vite) em `web/`:** apenas HTML/CSS/JS modular zero-build servido pelo próprio Kestrel para inspeção ao vivo do motor.
-- **Sem dataset de gigabytes no Git:** o projeto funciona imediatamente *out-of-the-box* com gerador sintético determinístico e aceita modelos `.onnx` reais plugáveis na pasta `models/`.
+- **No microservices:** Everything runs in `GateSight.Edge.Api`.
+- **No Redis, RabbitMQ, or PostgreSQL at the edge:** Uses local `FrozenDictionary` + disk-backed `SQLite WAL`.
+- **No heavyweight IdP/OAuth stack:** Optional fixed-time `X-Api-Key` header filter protects admin/sync routes when configured.
+- **No frontend build toolchain:** `web/` is pure ES modules + HTML5 Canvas served directly by Kestrel.
+- **No multi-gigabyte model weights committed to Git:** Ships deterministic synthetic inference out of the box and accepts plug-and-play `.onnx` weights in `models/`.

@@ -1,17 +1,17 @@
-# GateSight — Relatório Inicial de Benchmarks (Fase 1)
+# GateSight — Phase 1 BenchmarkDotNet Baseline Report
 
-Medições empíricas reais obtidas via **BenchmarkDotNet v0.14.0** com `[MemoryDiagnoser]` no projeto `tests/GateSight.Benchmarks`.
+Empirical latency and managed allocation measurements captured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on `tests/GateSight.Benchmarks`.
 
-## Ambiente de Execução
+## Environment
 
 - **OS:** Windows 11 (`10.0.26200.9974`)
 - **SDK:** `.NET SDK 10.0.303`
 - **Runtime:** `.NET 10.0.11 (10.0.1126.37416), X64 RyuJIT AVX2`
 - **GC:** `Concurrent Workstation`
 - **Job:** `ShortRun (IterationCount=3, LaunchCount=1, WarmupCount=3)`
-- **Políticas carregadas no Cache L1 (`FrozenPolicyCache`):** `10.000` placas
+- **L1 Cache Size (`FrozenPolicyCache`):** `10,000` active policies
 
-### Comando para Reprodução
+### Reproduce
 
 ```bash
 dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c Release -- --filter * --job short --exporters markdown
@@ -19,7 +19,7 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 
 ---
 
-## Resultados (`HotPathBenchmarks`)
+## Results (`HotPathBenchmarks`)
 
 | Benchmark | Mean | Error | StdDev | Gen0 | Allocated |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -38,9 +38,9 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 
 ---
 
-## Validação contra o Orçamento da Fase 1
+## Budget Verification
 
-- **Placas inválidas / ruído:** **0 B** alocados em ~**3.1–8.3 ns** (meta: `0 B`).
-- **Normalização + correção OCR + lookup L1 (`ReadOnlySpan<char>` sobre 10k placas):** **22.05 ns** com **0 B** alocados (meta: sub-microssegundo e `0 B`).
-- **Normalização retornando `string` (`Normalize`):** **15.9–23.5 ns** alocando apenas **40 B** (a própria `string` de 7 chars; meta: `< 64 B`).
-- **Ciclo completo de consenso (3 frames) + decisão (`GateDecisionEngine`):** **~444 ns (~0.00044 ms)** combinados, muito abaixo da meta combinada de `< 0.3 ms` definida em [docs/DOMAIN-AND-PIPELINE.md](DOMAIN-AND-PIPELINE.md).
+- **Invalid / noisy plates:** **0 B** allocated in **3.1–8.3 ns** (target: `0 B`).
+- **Span normalization + OCR correction + L1 lookup (10k policies):** **22.05 ns** with **0 B** allocated (target: sub-microsecond, `0 B`).
+- **Valid `Normalize` returning managed `string`:** **15.9–23.5 ns**, **40 B** (sole 7-char `string`; target: `< 64 B`).
+- **Combined 3-frame consensus + decision engine:** **~444 ns (~0.00044 ms)** vs. `< 0.3 ms` combined stage budget.

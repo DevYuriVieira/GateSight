@@ -1,14 +1,12 @@
-# GateSight — Armazenamento Edge (SQLite WAL) & Sincronização Offline-First
+# GateSight — Edge Storage (SQLite WAL) & Offline-First Synchronization
 
-Este documento detalha como o `GateSight` garante **zero perda de dados** em quedas de rede ou energia sem depender de banco externo na cancela.
+Specification of local durability, atomic transactional outbox persistence, lock-free L1 policy caching, retry backoff, and failure behavior.
 
 ---
 
-## 1. Por que SQLite em Disco com `WAL` (e não `:memory:`)
+## 1. Disk-Backed SQLite `WAL` Configuration
 
-Um erro comum em protótipos *Edge* é usar SQLite `:memory:` ou fila em RAM. Se a energia da cancela cair durante um período offline, todas as passagens não sincronizadas desaparecem.
-
-O `GateSight` abre um banco SQLite em disco (`data/gatesight-edge.db`) aplicando os seguintes `PRAGMA`s na inicialização de toda conexão:
+GateSight persists local state to disk (`data/gatesight-edge.db` by default). During schema initialization (`SqliteConnectionFactory` + `SchemaInitializer`), the database is placed in Write-Ahead Logging mode once, and a dedicated serialized writer connection handles mutations under `SemaphoreSlim(1, 1)` while concurrent readers open lightweight WAL connections:
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -16,26 +14,26 @@ PRAGMA synchronous = NORMAL;
 PRAGMA busy_timeout = 3000;
 PRAGMA foreign_keys = ON;
 PRAGMA temp_store = MEMORY;
-PRAGMA cache_size = -16000; -- ~16 MB de page cache local
+PRAGMA cache_size = -16000;
 ```
 
-- **`WAL` (Write-Ahead Logging):** leitores (`OutboxSyncWorker`, endpoints de consulta/métricas) nunca bloqueiam escritores (decisão da cancela) e vice-versa.
-- **`synchronous = NORMAL`:** em modo `WAL`, garante durabilidade contra crash do processo e excelente latência de commit (~1–4 ms em SSD), com checkpoint periódico seguro.
-- **`busy_timeout = 3000`:** evita falhas espúrias de `SQLITE_BUSY` sob picos concorrentes de escrita.
+- **`WAL`:** Readers (`OutboxSyncWorker`, REST queries, health checks) never block writers (barrier passage commits) and vice versa.
+- **`synchronous = NORMAL`:** Crash-safe durability in WAL mode with low commit latency (~1–4 ms on SSD/NVMe).
+- **`busy_timeout = 3000`:** Prevents spurious `SQLITE_BUSY` errors during bursts.
 
 ---
 
-## 2. Schema Completo do SQLite (`SchemaInitializer.cs`)
+## 2. Database Schema (`SchemaInitializer.cs`)
 
-### 2.1. `plate_policies` — Snapshot Local de Autorização (Base do Cache L1)
+### 2.1. `plate_policies`
 
 ```sql
 CREATE TABLE IF NOT EXISTS plate_policies (
-    plate             TEXT    PRIMARY KEY,          -- Normalizada sem hífen: 'ABC1D23'
-    access_rule       TEXT    NOT NULL,             -- 'Authorized' | 'Vip' | 'Blacklisted'
-    vehicle_type      TEXT    NOT NULL DEFAULT 'Standard', -- 'Standard' | 'EV' | 'SUV' | 'PCD' | 'Moto'
-    owner_label       TEXT    NULL,                 -- Identificação mascarada/opcional (ex.: 'Mensalista #104')
-    valid_until_utc   TEXT    NULL,                 -- ISO-8601 UTC (NULL = sem expiração)
+    plate             TEXT    PRIMARY KEY,
+    access_rule       TEXT    NOT NULL,
+    vehicle_type      TEXT    NOT NULL DEFAULT 'Standard',
+    owner_label       TEXT    NULL,
+    valid_until_utc   TEXT    NULL,
     version           INTEGER NOT NULL DEFAULT 1,
     updated_at_utc    TEXT    NOT NULL
 );
@@ -44,19 +42,19 @@ CREATE INDEX IF NOT EXISTS ix_plate_policies_rule
     ON plate_policies (access_rule);
 ```
 
-### 2.2. `gate_passages` — Auditoria Imutável de Passagens na Cancela
+### 2.2. `gate_passages`
 
 ```sql
 CREATE TABLE IF NOT EXISTS gate_passages (
-    passage_id         TEXT    PRIMARY KEY,         -- UUIDv7 / ULID ordenável por tempo
-    gate_id            TEXT    NOT NULL,            -- Ex.: 'GATE-N1'
+    passage_id         TEXT    PRIMARY KEY,
+    gate_id            TEXT    NOT NULL,
     plate              TEXT    NOT NULL,
-    plate_format       TEXT    NOT NULL,            -- 'Mercosul' | 'Legacy' | 'Unknown'
+    plate_format       TEXT    NOT NULL,
     vehicle_type       TEXT    NOT NULL,
-    decision           TEXT    NOT NULL,            -- 'Allow' | 'DenyBlacklisted' | 'DenyUnknown'
-    confidence         REAL    NOT NULL,            -- Confiança consolidada do consenso (0..1)
+    decision           TEXT    NOT NULL,
+    confidence         REAL    NOT NULL,
     votes_count        INTEGER NOT NULL,
-    offline_mode       INTEGER NOT NULL DEFAULT 0,  -- 1 se decidido enquanto rede estava offline
+    offline_mode       INTEGER NOT NULL DEFAULT 0,
     preprocess_ms      REAL    NOT NULL,
     detect_ms          REAL    NOT NULL,
     ocr_ms             REAL    NOT NULL,
@@ -72,17 +70,17 @@ CREATE INDEX IF NOT EXISTS ix_gate_passages_plate
     ON gate_passages (plate, captured_at_utc DESC);
 ```
 
-### 2.3. `outbox_events` — Fila Local Transacional de Sincronização
+### 2.3. `outbox_events`
 
-Gravada **na mesma transação SQLite** que `gate_passages`, garantindo consistência atômica (*no dual-write hazard*):
+Written in the **same SQLite transaction** as `gate_passages` to eliminate dual-write hazards (verified by regression test `REG02`):
 
 ```sql
 CREATE TABLE IF NOT EXISTS outbox_events (
     event_id           TEXT    PRIMARY KEY,
-    idempotency_key    TEXT    NOT NULL UNIQUE,     -- Determinística: '{gateId}:{passageId}'
-    event_type         TEXT    NOT NULL,            -- 'VehicleAdmitted' | 'VehicleDenied'
+    idempotency_key    TEXT    NOT NULL UNIQUE,
+    event_type         TEXT    NOT NULL,
     payload_json       TEXT    NOT NULL,
-    status             TEXT    NOT NULL DEFAULT 'Pending', -- 'Pending' | 'Sent' | 'DeadLetter'
+    status             TEXT    NOT NULL DEFAULT 'Pending',
     attempt_count      INTEGER NOT NULL DEFAULT 0,
     max_attempts       INTEGER NOT NULL DEFAULT 10,
     next_attempt_utc   TEXT    NOT NULL,
@@ -98,21 +96,15 @@ CREATE INDEX IF NOT EXISTS ix_outbox_events_pending
 
 ---
 
-## 3. Cache L1 em Memória com Swap Atômico (`FrozenPolicyCache`)
+## 3. Lock-Free L1 Policy Cache (`FrozenPolicyCache`)
 
-Para que a verificação de autorização ocorra em **nanosegundos** e sem locks no caminho crítico:
-
-1. No startup, o `FrozenPolicyCache` carrega todas as linhas de `plate_policies` do SQLite e constrói um `FrozenDictionary<string, PlatePolicy>` (otimizado pelo runtime do .NET para leituras extremamente rápidas).
-2. A referência ativa fica em um campo privado lido com `Volatile.Read(ref _snapshot)`.
-3. Quando uma política é criada, atualizada ou sincronizada via API (`POST/PUT/DELETE /api/policies`), o sistema:
-   - Persiste primeiro no SQLite (`plate_policies`);
-   - Constrói o novo `FrozenDictionary<string, PlatePolicy>` fora do hot path;
-   - Executa `Interlocked.Exchange(ref _snapshot, nextSnapshot)`.
-4. Leituras concorrentes em voo continuam enxergando o snapshot anterior sem nenhum bloqueio; leituras novas já enxergam o novo snapshot instantaneamente.
+1. On startup, `EdgeBootstrapHostedService` initializes the SQLite schema, loads `plate_policies`, and builds an immutable `FrozenDictionary<string, PlatePolicy>` using `StringComparer.Ordinal`.
+2. Hot-path lookups read the active snapshot via `Volatile.Read(ref _snapshot)` without taking any lock, supporting both `string` and zero-allocation `ReadOnlySpan<char>` lookups (`GetAlternateLookup<ReadOnlySpan<char>>()`).
+3. Mutations (`PUT/DELETE /api/policies/{plate}`) persist to SQLite first, construct the replacement `FrozenDictionary` off the hot path, and publish it atomically via `Interlocked.Exchange`.
 
 ---
 
-## 4. `OutboxSyncWorker` — Drenagem Resiliente & Recuperação de Rede
+## 4. `OutboxSyncWorker` & Exponential Backoff
 
 ```mermaid
 sequenceDiagram
@@ -124,46 +116,45 @@ sequenceDiagram
     participant Target as ParkMesh / LocalSink
 
     Dec->>DB: BEGIN TX -> INSERT gate_passages + INSERT outbox_events -> COMMIT
-    Note over Dec: Cancela já abriu em < 50ms (não espera rede!)
+    Note over Dec: Barrier already opened in < 50ms
 
-    loop A cada 1s (ou sinalizado por SemaphoreSlim)
+    loop Every PollInterval (or signaled via SemaphoreSlim)
         Worker->>DB: SELECT Pending WHERE next_attempt_utc <= now LIMIT 20
         Worker->>Net: IsOfflineSimulated?
-        alt Rede Offline ou Timeout
-            Net-->>Worker: SimulatedNetworkOutage
-            Worker->>DB: UPDATE attempt_count+1, next_attempt_utc = now + backoff(jitter)
-        else Rede Online
-            Worker->>Target: POST evento (Header: Idempotency-Key)
-            alt HTTP 2xx / 409 (já processado)
-                Target-->>Worker: 200/201 OK
+        alt Simulated Outage
+            Net-->>Worker: Offline
+            Worker->>DB: Defer next_attempt_utc (keeps attempt_count intact)
+        else Online
+            Worker->>Target: POST event (Header: Idempotency-Key)
+            alt HTTP 2xx / 409 Conflict
+                Target-->>Worker: Success
                 Worker->>DB: UPDATE status = 'Sent', sent_at_utc = now
-            else HTTP 5xx / Timeout
-                Target-->>Worker: 503 Unavailable
-                Worker->>DB: UPDATE attempt_count+1, next_attempt_utc = backoff (ou DeadLetter se >= max)
+            else Retryable 5xx / 408 / 429 / Timeout
+                Target-->>Worker: Transient failure
+                Worker->>DB: UPDATE attempt_count+1, next_attempt_utc = backoff (or DeadLetter at max_attempts)
+            else Non-retryable 4xx / Malformed Payload
+                Target-->>Worker: Rejected
+                Worker->>DB: UPDATE status = 'DeadLetter'
             end
         end
     end
 ```
 
-### Política de Backoff Exponencial com Jitter
+### Backoff Schedule (`SyncRetryPolicy`)
 
-- Tentativa 1: `1s`
-- Tentativa 2: `2s`
-- Tentativa 3: `4s`
-- Tentativa 4: `8s`
-- Tentativa 5+: teto de `30s` (`±20%` jitter aleatório)
-- Ao atingir `max_attempts` (padrão `10`), o registro passa para `status = 'DeadLetter'` (nunca deletado silenciosamente) e pode ser reprocessado manualmente via endpoint administrativo (`POST /api/sync/dead-letter/replay`).
-- Quando o operador desativa o modo offline (**"Reconectar & Sincronizar"**), o worker recebe um sinal imediato (`TriggerImmediateDrain()`) que reseta `next_attempt_utc` dos pendentes para `now` e drena toda a fila acumulada em segundos.
+- Attempt 1: `1 s`, Attempt 2: `2 s`, Attempt 3: `4 s`, Attempt 4: `8 s`, Attempt 5: `16 s`, Attempt 6+: capped at `30 s` with `±20%` random jitter.
+- Exhausting `max_attempts` (default `10`) or receiving a non-retryable rejection moves the record to `DeadLetter` (never silently deleted); operators can re-queue via `POST /api/sync/dead-letter/replay`.
+- Disabling offline mode (`POST /api/sync/network-mode {"offline": false}`) resets `next_attempt_utc` to `now` for all `Pending` rows and immediately signals `OutboxSyncWorker`.
 
 ---
 
-## 5. Matriz de Cenários de Falha
+## 5. Failure Mode Matrix
 
-| Cenário de Falha | Comportamento Esperado do GateSight | Garantia |
+| Failure Scenario | GateSight Behavior | Guarantee |
 | :--- | :--- | :--- |
-| **Internet cai totalmente** | L1 `FrozenDictionary` decide normalmente em `< 50ms`; passagens acumulam no SQLite `WAL` (`outbox_events.status = 'Pending'`). | **Zero travamento de cancela** |
-| **Queda de energia após abertura** | Commit `WAL` já persistido em disco; ao religar, `OutboxSyncWorker` detecta os pendentes e sincroniza automaticamente. | **Zero perda de eventos confirmados** |
-| **`ParkMesh` retorna HTTP 500/503** | Não afeta a cancela; worker aplica backoff com jitter e reenvia com mesma `Idempotency-Key`. | **Isolamento de falhas (*Bulkhead*)** |
-| **Frame corrompido / bytes inválidos** | Rejeitado na borda com `400 Bad Request` (HTTP) ou descartado com métrica `InvalidFrameTotal`, sem derrubar o worker. | **Estabilidade contínua** |
-| **Rajada acima da capacidade (60 FPS)** | `BoundedChannel(DropOldest)` descarta frames antigos e incrementa `FramesDroppedBackpressureTotal`. | **Latência sempre atualizada** |
-| **Mesmo carro parado na câmera por 10s** | `AntiPassbackGuard` reconhece `(GateId, Plate)` dentro do cooldown de 15s e retorna `DebounceIgnored`. | **Zero abertura duplicada / zero flood no outbox** |
+| **Total WAN outage** | L1 `FrozenDictionary` decides in `< 50 ms`; passages and outbox rows commit to SQLite `WAL` (`Pending`). | Zero barrier stalls |
+| **Power loss after barrier open** | WAL commit is durable on disk; on restart, `OutboxSyncWorker` drains all pending records. | Zero lost confirmed passages |
+| **Downstream HTTP 500/503/429** | Isolated from barrier latency; retries with identical `Idempotency-Key` and jittered backoff. | Fault isolation (bulkhead) |
+| **Corrupt frame / invalid base64** | Rejected with RFC 9457 `400 Bad Request` or dropped safely by `FrameConsumerWorker`. | Continuous host availability |
+| **Camera burst exceeding capacity** | `BoundedChannel(DropOldest)` evicts oldest frames, returns pooled buffers, and increments `gatesight.frames.dropped_total`. | Bounded memory & fresh frames |
+| **Vehicle lingers on inductive loop** | `AntiPassbackGuard` returns `DebounceIgnored` during the 15 s cooldown window. | Zero duplicate openings or outbox flood |

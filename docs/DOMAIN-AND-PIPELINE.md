@@ -1,158 +1,114 @@
-# GateSight — Domínio, Pipeline ANPR & Orçamento Sub-50ms
+# GateSight — Domain Rules, ANPR Pipeline & Sub-50ms Budget
 
-Este documento especifica todas as regras de domínio, o algoritmo de correção posicional Mercosul, o consenso multi-frame, o anti-passback e o orçamento de latência por etapa.
+Specification of Brazilian license plate normalization, positional OCR correction, multi-frame consensus, anti-passback protection, and per-stage latency budgets.
 
 ---
 
-## 1. Normalização e Correção Posicional de Placas (`MercosulPlateNormalizer`)
+## 1. License Plate Normalization & Positional OCR Correction (`MercosulPlateNormalizer`)
 
-No Brasil, uma cancela precisa lidar simultaneamente com dois formatos oficiais de 7 caracteres (sem hífen):
+Brazilian barriers must recognize two official 7-character formats simultaneously:
 
-| Formato | Padrão Posicional | Exemplo | Regex Estrutural |
+| Format | Positional Pattern | Example | Structural Regex |
 | :--- | :--- | :--- | :--- |
 | **Mercosul** | `L L L N L N N` | `ABC1D23` | `^[A-Z]{3}[0-9][A-Z][0-9]{2}$` |
-| **Padrão Antigo (Cinza)** | `L L L N N N N` | `ABC1234` | `^[A-Z]{3}[0-9]{4}$` |
+| **Legacy (Gray)** | `L L L N N N N` | `ABC1234` | `^[A-Z]{3}[0-9]{4}$` |
 
-> `L` = letra ASCII (`A-Z`), `N` = dígito ASCII (`0-9`).
+> `L` = ASCII letter (`A-Z`), `N` = ASCII digit (`0-9`).
 
-### Por que a correção posicional importa no OCR?
+### Positional OCR Correction Table
 
-Em placas reais (sujeira, parafuso no caractere, ângulo oblíquo ou reflexo do farol), modelos de OCR frequentemente confundem caracteres visualmente parecidos: `O` com `0`, `I` com `1`, `B` com `8`, `S` com `5`, `Z` com `2`, `G` com `6`.
+Because indices **0, 1, 2** are always letters and indices **3, 5, 6** are always digits in both standards, deterministic OCR confusions are corrected strictly by position:
 
-Como as posições **0, 1, 2** são **sempre letras** e as posições **3, 5, 6** são **sempre dígitos** em **ambos** os formatos, o normalizador corrige erros determinísticos com base na posição esperada — sem precisar de heurísticas mágicas:
-
-| Posição | Tipo Esperado | Tabela de Correção Automática |
+| Position | Expected Type | Deterministic Correction Mapping |
 | :---: | :---: | :--- |
-| `0, 1, 2` | **Sempre Letra (`A-Z`)** | `0 → O`, `1 → I`, `2 → Z`, `4 → A`, `5 → S`, `6 → G`, `8 → B` |
-| `3, 5, 6` | **Sempre Dígito (`0-9`)** | `O/Q/D → 0`, `I/L → 1`, `Z → 2`, `A → 4`, `S → 5`, `G → 6`, `T → 7`, `B → 8` |
-| `4` | **Letra (Mercosul) ou Dígito (Antiga)** | Mantém o caractere lido se já for válido (`A-Z` ou `0-9`), pois essa posição define o formato (`Mercosul` vs `Legacy`). |
+| `0, 1, 2` | **Always Letter (`A-Z`)** | `0 → O`, `1 → I`, `2 → Z`, `4 → A`, `5 → S`, `6 → G`, `8 → B` |
+| `3, 5, 6` | **Always Digit (`0-9`)** | `O/Q/D → 0`, `I/L → 1`, `Z → 2`, `A → 4`, `S → 5`, `G → 6`, `T → 7`, `B → 8` |
+| `4` | **Letter (Mercosul) or Digit (Legacy)** | Never altered — this position uniquely determines `PlateFormat.Mercosul` vs `PlateFormat.Legacy`. |
 
-### Penalidade de Confiança por Correção
+### Confidence Penalty & Low-GC Discipline
 
-Cada caractere que precisou ser corrigido reduz levemente a confiança ajustada da leitura para evitar falsos positivos em placas muito degradadas:
+Each corrected character applies a linear confidence penalty:
 
 ```text
-adjustedConfidence = rawConfidence * (1.0 - 0.03 * correctionCount)
+adjustedConfidence = clampedRawConfidence * (1.0 - 0.03 * correctionCount)
 ```
 
-- Se `correctionCount > 2`, a leitura é considerada de baixa confiabilidade (ou rejeitada caso `adjustedConfidence < MinFrameConfidence`).
-- **Regra Low-GC:** o método público opera sobre `ReadOnlySpan<char>` com `stackalloc char[7]` interno, removendo espaços, hífens e símbolos antes da validação — alocando apenas a `string` final se a placa for válida (e **0 bytes** para leituras inválidas/ruído).
-
-```csharp
-public readonly record struct PlateNormalizationResult(
-    bool IsValid,
-    string? NormalizedPlate,
-    PlateFormat Format,
-    int CorrectionCount,
-    double AdjustedConfidence);
-```
+- Inputs requiring more than `DefaultMaxCorrections` (`2`) corrections are rejected to prevent false positives on heavily degraded frames.
+- `MercosulPlateNormalizer` strips whitespace, hyphens, and punctuation over `ReadOnlySpan<char>` using `stackalloc char[7]`, allocating **0 B** for invalid inputs and **0 B** when called via `TryNormalize` into a caller-supplied `Span<char>`.
 
 ---
 
-## 2. Consenso Multi-Frame (`MultiFrameConsensusAggregator`)
+## 2. Multi-Frame Consensus (`MultiFrameConsensusAggregator`)
 
-Um único frame não deve abrir nem negar uma cancela imediatamente (exceto em modo *single-frame* explícito de teste). Quando um veículo se aproxima do laço indutivo, a câmera captura uma sequência de frames em 200–500 ms.
+A single blurry frame must not prematurely open or block a barrier. Observations arriving within a sliding temporal window are aggregated per `GateId`.
 
-### Parâmetros Configuráveis (`ConsensusOptions`)
+### Default Parameters (`ConsensusOptions`)
 
-| Parâmetro | Valor Padrão | Significado |
+| Parameter | Default | Description |
 | :--- | :---: | :--- |
-| `WindowDurationMs` | `450` | Janela deslizante para manter observações ativas da mesma cancela. |
-| `MinVotesRequired` | `3` | Número mínimo de frames concordando com a mesma placa. |
-| `MinFrameConfidence` | `0.65` | Confiança mínima para um frame entrar na votação. |
-| `MinWeightedScore` | `2.40` | Soma mínima de `AdjustedConfidence` dos votos da placa vencedora (ex.: 3 frames com média ≥ 0.80). |
-| `FastTrackConfidence` | `0.97` | Se 2 frames consecutivos atingirem `>= 0.97` com a mesma placa, fecha o consenso antecipadamente (reduz latência percebida). |
+| `WindowDurationMs` | `450` | Active sliding window duration. |
+| `MinVotesRequired` | `3` | Minimum agreeing frames required for standard quorum. |
+| `MinFrameConfidence` | `0.65` | Minimum `AdjustedConfidence` to participate in voting. |
+| `MinWeightedScore` | `2.40` | Minimum cumulative confidence score for the winning candidate. |
+| `FastTrackConfidence` | `0.97` | Confidence threshold for early consensus closure. |
+| `FastTrackMinVotes` | `2` | Consecutive high-confidence agreeing frames required to trigger fast-track. |
 
-### Algoritmo de Votação Ponderada
+### Algorithm
 
-Para cada nova `FrameObservation(GateId, Plate, AdjustedConfidence, BoundingBox, TimestampUtc)`:
-
-1. **Descarte de expirados:** remove observações da fila da `GateId` com `TimestampUtc < now - WindowDurationMs`.
-2. **Filtro de ruído:** se `!IsValid` ou `AdjustedConfidence < MinFrameConfidence`, ignora (emite telemetria `LowConfidenceFrameDropped`).
-3. **Acúmulo por placa candidata:** soma `score[plate] += AdjustedConfidence` e `votes[plate] += 1`.
-4. **Verificação de Quórum:**
-   - **Fast-Track:** `votes[plate] >= 2` e últimos 2 frames com `AdjustedConfidence >= FastTrackConfidence` → **Consenso Atingido**.
-   - **Quórum Padrão:** `votes[plate] >= MinVotesRequired` e `score[plate] >= MinWeightedScore` → **Consenso Atingido**.
-   - Caso contrário → retorna `ConsensusStatus.Pending` (aguarda próximo frame).
-5. **Limpeza pós-consenso:** limpa a janela ativa da `GateId` para que os frames residuais da mesma passagem não contaminem o próximo veículo.
-
-### Exemplo Prático (Rajada com Frame Borrado)
-
-| Frame | OCR Bruto | Normalizado | Confiança Ajustada | Estado do Consenso |
-| :---: | :---: | :---: | :---: | :--- |
-| #1 (`t=0ms`) | `ABC1D28` | `ABC1D28` | `0.71` | `Pending` (`ABC1D28`: 1 voto, score 0.71) |
-| #2 (`t=60ms`) | `ABC-1D23` | `ABC1D23` | `0.91` | `Pending` (`ABC1D23`: 1 voto, score 0.91) |
-| #3 (`t=120ms`) | `A8C1D23` | `ABC1D23` *(1 correção)* | `0.86` | `Pending` (`ABC1D23`: 2 votos, score 1.77) |
-| #4 (`t=180ms`) | `ABC1D23` | `ABC1D23` | `0.94` | **`Reached` (`ABC1D23`, 3 votos, score 2.71)** |
-
-Resultado: o frame borrado `#1` não bloqueia o motorista nem gera decisão errada.
+1. **Sliding window eviction:** Remove observations older than `referenceNow - WindowDurationMs`.
+2. **Noise filtering:** Invalid plates return `DroppedInvalid`; frames below `MinFrameConfidence` return `DroppedLowConfidence`.
+3. **Fast-track check:** If the last `FastTrackMinVotes` consecutive entries match the same plate with confidence `>= FastTrackConfidence`, close consensus immediately (`IsFastTrack = true`).
+4. **Weighted quorum & tie protection:** Aggregate votes and weighted score per plate. Consensus closes only when the top candidate meets both `MinVotesRequired` and `MinWeightedScore` **and** is not tied on score and votes with a runner-up.
+5. **Post-consensus reset:** Clear the active window for `GateId` so residual frames do not bleed into the next vehicle.
 
 ---
 
-## 3. Motor de Decisão & Anti-Passback (`GateDecisionEngine`)
-
-Assim que o consenso fecha uma placa válida, o `GateDecisionEngine` avalia a decisão em memória (sem I/O de rede):
+## 3. Decision Engine & Anti-Passback (`GateDecisionEngine`)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CheckAntiPassback: Placa consolidada
-    CheckAntiPassback --> DebounceIgnored: Mesmo (GateId, Plate) dentro do Cooldown (15s)
-    CheckAntiPassback --> LookupL1Cache: Fora do Cooldown
-    LookupL1Cache --> DenyBlacklisted: Policy == Blacklisted
-    LookupL1Cache --> Allow: Policy == Authorized / Subscriber / Vip
-    LookupL1Cache --> CheckUnknownPolicy: Não encontrada no L1
-    CheckUnknownPolicy --> Allow: GateMode == OpenVisitorAllowed
-    CheckUnknownPolicy --> DenyUnknown: GateMode == StrictWhitelistOnly
-    Allow --> RecordCooldown: Aciona cancela + grava SQLite WAL
-    DenyBlacklisted --> RecordAudit: Mantém fechada + alerta + grava SQLite WAL
-    DenyUnknown --> RecordAudit: Mantém fechada + grava SQLite WAL
+    [*] --> CheckAntiPassback: Consensus reached
+    CheckAntiPassback --> DebounceIgnored: Same (GateId, Plate) within 15s cooldown
+    CheckAntiPassback --> LookupL1Cache: Outside cooldown
+    LookupL1Cache --> DenyBlacklisted: Active Blacklisted policy
+    LookupL1Cache --> Allow: Active Authorized / Vip policy
+    LookupL1Cache --> CheckUnknownOrExpired: Missing or expired policy
+    CheckUnknownOrExpired --> Allow: GateMode == OpenVisitorAllowed
+    CheckUnknownOrExpired --> DenyUnknown: GateMode == StrictWhitelistOnly
+    Allow --> RecordCooldown: Open barrier + commit SQLite WAL + enqueue VehicleAdmitted
+    DenyBlacklisted --> RecordAudit: Keep closed + commit SQLite WAL + enqueue VehicleDenied
+    DenyUnknown --> RecordAudit: Keep closed + commit SQLite WAL + enqueue VehicleDenied
 ```
 
-### Decisões e Códigos de Motivo (`DecisionOutcome`)
+### Decision Outcomes (`DecisionOutcome`)
 
-| Outcome | Cancela Abre? | Grava em `gate_passages`? | Enfileira no Outbox? | Descrição |
-| :--- | :---: | :---: | :---: | :--- |
-| `Allow` | Sim | Sim | Sim (`VehicleAdmitted`) | Placa autorizada (mensalista/VIP/visitante liberado). |
-| `DenyBlacklisted` | Não | Sim | Sim (`VehicleDenied`) | Placa na lista de bloqueio/alerta de segurança. |
-| `DenyUnknown` | Não | Sim | Sim (`VehicleDenied`) | Placa não cadastrada em modo `StrictWhitelistOnly`. |
-| `DebounceIgnored` | Não (já aberta) | Não | Não | Mesmo carro ainda passando pelo laço dentro do cooldown de 15s. |
-| `LowConfidenceHold` | Não | Opcional (métrica) | Não | Janela expirou sem atingir quórum de confiança mínima. |
-
----
-
-## 4. Pipeline ONNX Runtime & Modo Sintético Determinístico
-
-Para que o `GateSight` combine **engenharia real de inferência ONNX** com **100% de reprodutibilidade no CI e em qualquer máquina**:
-
-### Modo 1 — `OnnxAnprEngine` (Produção / Benchmark Real)
-- Usa `Microsoft.ML.OnnxRuntime` com `SessionOptions`:
-  - `GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL`
-  - `ExecutionMode = ExecutionMode.ORT_SEQUENTIAL`
-  - `IntraOpNumThreads` configurável (ex.: 2–4 threads para evitar oversubscription)
-- **Warm-up obrigatório no startup (`OnnxWarmupHostedService`):** executa 3 inferências *dummy* antes do endpoint `/health/ready` retornar `200 OK`, eliminando o spike de JIT + alocação inicial de arena do ONNX Runtime no primeiro veículo real.
-- **Pré-processamento sem alocação na LOH:** aluga buffer de tensor `float[]` via `ArrayPool<float>.Shared.Rent(3 * width * height)`, converte RGB/grayscale normalizado `[0..1]` em `Span<float>` e devolve no `finally`.
-- **Pipeline em 2 estágios (ou modelo único plugável):**
-  1. **Detector de ROI (ex.: YOLOv8n-plate quantizado INT8/FP16):** retorna *bounding box* + confiança com **NMS em `Span<Detection>`**.
-  2. **OCR sobre o crop da placa (ex.: CRNN / LPRNet / fast-plate-ocr ONNX):** decodifica caracteres via *CTC Greedy Decoder* diretamente sobre `ReadOnlySpan<float>`.
-
-### Modo 2 — `SyntheticPlateFrameGenerator` + `DeterministicAnprEngine` (Demo / CI / Testes de Carga)
-- Gera frames reais em memória (imagem RGB/PNG com fundo de veículo + retângulo da placa Mercosul renderizado com fonte nítida, inclinação leve e ruído gaussiano/blur configurável).
-- Quando nenhum arquivo `.onnx` externo estiver presente na pasta `models/`, o host sobe automaticamente em modo `Synthetic` (sinalizado claramente no `/health/ready` e no console visual), executando **exatamente o mesmo pipeline** (`Channel → Preprocess ArrayPool → Engine → MercosulNormalizer → MultiFrameConsensus → GateDecisionEngine → SQLite WAL → OutboxSync`).
-- Quando os modelos `.onnx` estiverem presentes em `models/`, basta configurar `"Inference:Provider": "Onnx"` (ou detecção automática) para rodar inferência neural real.
+| Outcome | Opens Barrier | Persists Passage | Enqueues Outbox | Records Cooldown |
+| :--- | :---: | :---: | :---: | :---: |
+| `Allow` | Yes | Yes | Yes (`VehicleAdmitted`) | Yes (15s) |
+| `DenyBlacklisted` | No | Yes | Yes (`VehicleDenied`) | No |
+| `DenyUnknown` | No | Yes | Yes (`VehicleDenied`) | No |
+| `DebounceIgnored` | No | No | No | Keeps active |
+| `LowConfidenceHold` | No | No | No | No |
 
 ---
 
-## 5. Orçamento de Latência Sub-50ms (Por Etapa)
+## 4. Inference Modes (`OnnxAnprEngine` & `DeterministicAnprEngine`)
 
-> [!IMPORTANT]
-> Em CPU pura (mesmo com AVX2), o orçamento **sub-50ms** exige disciplina em cada etapa e resolução de entrada controlada (ex.: ROI `320×320` ou `416×416` com modelo quantizado INT8, não Full HD bruto). Por isso, o `GateSight` mede e expõe **cada etapa separadamente** via `Stopwatch.GetTimestamp()`.
+- **ONNX Runtime Mode (`Provider = "Onnx"` or `"Auto"` with local `.onnx` files):** Uses `OnnxSessionPool` (`ORT_ENABLE_ALL`, `ORT_SEQUENTIAL`), `OnnxWarmupHostedService`, `RgbToTensorPreprocessor` (`ArrayPool<float>`), in-place `NonMaxSuppression` (`Span<Detection>`), and `CtcGreedyDecoder`.
+- **Deterministic Synthetic Mode (`Provider = "Synthetic"` or `"Auto"` fallback):** Renders realistic Mercosul plates in memory (`SyntheticPlateFrameGenerator` + zero-dependency `Rgb24PngEncoder`), runs the identical `RgbToTensorPreprocessor` and `NonMaxSuppression` pipeline, and supports controlled blur and OCR confusion injection for deterministic testing, demos, and CI.
 
-| Etapa | Orçamento Alvo (P95) | Alocação Alvo | Observação Técnica |
-| :--- | :---: | :---: | :--- |
-| **1. Preprocess / ROI Resize** | `< 4 ms` | `0 B` heap (via `ArrayPool<float>`) | Crop + downscale direto para tensor reutilizado. |
-| **2. ONNX Plate Detection** | `< 22 ms` | Controlada (arena ONNX reutilizada) | Modelo leve (`YOLOv8n` quantizado INT8, input `320×320`). |
-| **3. ONNX Plate OCR** | `< 14 ms` | Controlada (crop pequeno ~`128×64`) | Executa somente sobre a ROI recortada. |
-| **4. Mercosul Normalizer + Consenso** | `< 0.2 ms` | `0 B` em inválidos / `< 64 B` em válidos | `ReadOnlySpan<char>` + `stackalloc`. |
-| **5. Policy Lookup + Anti-Passback** | `< 0.1 ms` | `0 B` | `FrozenDictionary` lock-free. |
-| **6. SQLite WAL Commit (Local)** | `< 4 ms` | Baixa | `WAL` + `synchronous=NORMAL` em disco local SSD/NVMe. |
-| **Total Edge End-to-End (P95)** | **`< 45 ms`** | **Baixíssima pressão de GC** | Margem de segurança de ~5 ms abaixo do teto de 50 ms. |
+---
+
+## 5. Sub-50ms Latency Budget (Per Stage)
+
+Every stage is timed individually using `Stopwatch.GetTimestamp()` and exposed via OpenTelemetry (`gatesight.pipeline.stage_duration_ms`):
+
+| Stage | P95 Target | Allocation Discipline |
+| :--- | :---: | :--- |
+| **1. Preprocess / ROI Resize** | `< 4 ms` | Pooled `float[]` (`ArrayPool<float>`) + `stackalloc int[]` X-offsets |
+| **2. Plate Detection (ONNX INT8 320×320)** | `< 22 ms` | Reused ONNX arena + in-place `Span<Detection>` NMS (`0 B`) |
+| **3. Plate OCR (Crop 128×64)** | `< 14 ms` | Pooled logit buffer + `stackalloc` CTC decoder |
+| **4. Mercosul Normalizer + Consensus** | `< 0.2 ms` | `0 B` on invalid/span paths, `40 B` on valid string (~`0.00032 ms` measured) |
+| **5. Policy Lookup + Anti-Passback** | `< 0.1 ms` | `0 B` lock-free `FrozenDictionary` (~`0.00012 ms` measured) |
+| **6. SQLite WAL Commit** | `< 4 ms` | Dedicated WAL writer connection (`synchronous=NORMAL`) |
+| **Total Edge End-to-End (P95)** | **`< 45 ms`** | ~5 ms headroom beneath the 50 ms ceiling |
