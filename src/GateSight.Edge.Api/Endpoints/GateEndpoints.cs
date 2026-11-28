@@ -40,6 +40,7 @@ public static class GateEndpoints
         var group = app.MapGroup("/api/gate").WithTags("Gate");
 
         group.MapPost("/frames", HandleSubmitFrameAsync);
+        group.MapPost("/frames/async", HandleEnqueueFrameAsync);
         group.MapPost("/simulate/vehicle", HandleSimulateVehicleAsync);
         group.MapPost("/simulate/burst", HandleSimulateBurstAsync);
         group.MapGet("/state", HandleGetStateAsync);
@@ -106,6 +107,69 @@ public static class GateEndpoints
 
         var outcome = await orchestrator.ProcessSingleFrameAsync(frame, cancellationToken).ConfigureAwait(false);
         return Results.Ok(MapFrameResponse(outcome));
+    }
+
+    private static IResult HandleEnqueueFrameAsync(
+        SubmitFrameRequest request,
+        FrameIngestionChannel channel,
+        SyntheticPlateFrameGenerator generator,
+        TimeProvider timeProvider,
+        HttpContext httpContext)
+    {
+        var gateId = string.IsNullOrWhiteSpace(request.GateId) ? "GATE-N1" : request.GateId.Trim();
+        FrameEnvelope frame;
+
+        if (!string.IsNullOrWhiteSpace(request.Rgb24Base64))
+        {
+            byte[] pixels;
+            try
+            {
+                pixels = Convert.FromBase64String(request.Rgb24Base64);
+            }
+            catch (FormatException)
+            {
+                return Problem400(httpContext, "Invalid base64 payload in rgb24Base64.");
+            }
+
+            var width = request.Width ?? SyntheticPlateFrameGenerator.DefaultWidth;
+            var height = request.Height ?? SyntheticPlateFrameGenerator.DefaultHeight;
+            if (width <= 0 || height <= 0 || pixels.Length < width * height * 3)
+            {
+                return Problem400(httpContext, $"RGB24 buffer size mismatch for dimensions {width}x{height}.");
+            }
+
+            frame = new FrameEnvelope(
+                gateId,
+                pixels,
+                width,
+                height,
+                timeProvider.GetUtcNow(),
+                SyntheticHintPlate: request.PlateHint,
+                InjectBlur: request.InjectBlur,
+                InjectOcrConfusion: request.InjectOcrConfusion);
+        }
+        else if (!string.IsNullOrWhiteSpace(request.PlateHint))
+        {
+            frame = generator.GenerateFrame(
+                gateId,
+                request.PlateHint,
+                timeProvider.GetUtcNow(),
+                injectBlur: request.InjectBlur,
+                injectOcrConfusion: request.InjectOcrConfusion,
+                includeImageDataUrl: request.IncludeImageDataUrl);
+        }
+        else
+        {
+            return Problem400(httpContext, "Provide either rgb24Base64 or plateHint.");
+        }
+
+        channel.TryEnqueue(frame);
+        return Results.Accepted(value: new
+        {
+            status = "queued",
+            gateId,
+            droppedBackpressure = channel.DroppedBackpressureCount
+        });
     }
 
     private static async Task<IResult> HandleSimulateVehicleAsync(

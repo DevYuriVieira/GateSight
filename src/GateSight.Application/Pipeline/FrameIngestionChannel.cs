@@ -6,14 +6,17 @@ namespace GateSight.Application.Pipeline;
 public sealed class FrameIngestionChannel
 {
     private readonly Channel<FrameEnvelope> _channel;
+    private readonly PipelineMetrics? _metrics;
     private long _droppedBackpressureCount;
 
-    public FrameIngestionChannel(int capacity = 16)
+    public FrameIngestionChannel(int capacity = 16, PipelineMetrics? metrics = null)
     {
         if (capacity <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(capacity), "Capacity must be positive.");
         }
+
+        _metrics = metrics;
 
         var options = new BoundedChannelOptions(capacity)
         {
@@ -47,6 +50,7 @@ public sealed class FrameIngestionChannel
     private void OnItemDropped(FrameEnvelope dropped)
     {
         Interlocked.Increment(ref _droppedBackpressureCount);
+        _metrics?.RecordFrameDropped("backpressure");
         dropped.ReleaseBuffer();
     }
 }

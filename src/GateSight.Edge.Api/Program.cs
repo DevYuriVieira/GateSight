@@ -107,7 +107,10 @@ builder.Services.AddSingleton<PipelineMetrics>();
 builder.Services.AddSingleton<SseEventStreamHub>();
 builder.Services.AddSingleton<SimulatedBarrierActuator>();
 builder.Services.AddSingleton<IBarrierActuator>(sp => sp.GetRequiredService<SimulatedBarrierActuator>());
-builder.Services.AddSingleton<FrameIngestionChannel>();
+builder.Services.AddSingleton(sp =>
+    new FrameIngestionChannel(
+        capacity: sp.GetRequiredService<IConfiguration>().GetValue("Pipeline:ChannelCapacity", 16),
+        metrics: sp.GetRequiredService<PipelineMetrics>()));
 
 builder.Services.AddHttpClient<ParkMeshAllocationSyncTarget>();
 builder.Services.AddSingleton<LocalSinkTarget>();
@@ -142,6 +145,7 @@ builder.Services.AddSingleton<GateProcessingPipeline>(sp => new GateProcessingPi
 builder.Services.AddSingleton<GateOrchestratorService>();
 
 builder.Services.AddHostedService<EdgeBootstrapHostedService>();
+builder.Services.AddHostedService<FrameConsumerWorker>();
 builder.Services.AddHostedService<OutboxSyncWorker>();
 
 var app = builder.Build();

@@ -186,6 +186,32 @@ public sealed class SystemEndToEndTests : IDisposable
         Assert.Contains("GS-ABC1D23-", parkMeshRequests[0]);
     }
 
+    [Fact]
+    public async Task System_AsyncFrameIngestionChannel_ConsumesFramesInBackgroundAndPersistsPassage()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 3; i++)
+        {
+            var res = await client.PostAsJsonAsync("/api/gate/frames/async", new
+            {
+                gateId = "GATE-ASYNC",
+                plateHint = "ABC1D23",
+                includeImageDataUrl = false
+            });
+            Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
+        }
+
+        var persisted = await PollUntilAsync(async () =>
+        {
+            var passages = await client.GetFromJsonAsync<JsonElement>("/api/gate/passages?limit=10");
+            return passages.GetProperty("count").GetInt32() == 1;
+        }, TimeSpan.FromSeconds(5));
+
+        Assert.True(persisted, "FrameConsumerWorker did not persist consensus passage from BoundedChannel.");
+    }
+
     private WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
