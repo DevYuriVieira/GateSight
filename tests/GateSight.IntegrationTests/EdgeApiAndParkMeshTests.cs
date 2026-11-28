@@ -10,6 +10,9 @@ using Xunit;
 
 namespace GateSight.IntegrationTests;
 
+[Trait("TestLevel", "Integration")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "BlackBox")]
 public sealed class EdgeApiAndParkMeshTests : IDisposable
 {
     private readonly string _tempDir;

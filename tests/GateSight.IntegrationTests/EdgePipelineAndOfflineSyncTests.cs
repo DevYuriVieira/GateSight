@@ -15,6 +15,9 @@ using Xunit;
 
 namespace GateSight.IntegrationTests;
 
+[Trait("TestLevel", "Integration")]
+[Trait("TestType", "Functional")]
+[Trait("TestTechnique", "WhiteBox")]
 public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
 {
     private readonly string _tempDir;
