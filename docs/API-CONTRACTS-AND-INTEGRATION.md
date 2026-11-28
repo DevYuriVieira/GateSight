@@ -2,7 +2,7 @@
 
 ## 1. Minimal APIs (REST + RFC 9457 `ProblemDetails`)
 
-All error responses return `application/problem+json` (RFC 9457) including a `traceId` extension field. All state-mutating and actuation endpoints (`POST /api/gate/*`, `POST/PUT/DELETE /api/policies/*`, `POST /api/sync/*`) enforce `X-Api-Key` when `Security:ApiKey` is configured. Frame dimensions are capped at `4096×4096`, `gateId` at `64` ASCII identifier characters, and `ownerLabel` at `128` characters.
+All error responses return `application/problem+json` (RFC 9457) including a `traceId` extension field. All state-mutating and actuation endpoints (`POST /api/gate/*`, `POST/PUT/DELETE /api/policies/*`, `POST /api/sync/*`) enforce `X-Api-Key` when `Security:ApiKey` is configured. Setting `Security:ProtectReadEndpoints = true` extends `X-Api-Key` enforcement to read/PII endpoints (`GET /api/gate/*`, `GET /api/policies`, `GET /api/sync/outbox`, with `?api_key=` supported exclusively on `/api/gate/stream` for browser `EventSource` compatibility). Frame dimensions are capped at `4096×4096`, `gateId` at `64` ASCII identifier characters, and `ownerLabel` at `128` characters.
 
 ### 1.1. Gate Frame Processing & Simulation
 

@@ -145,4 +145,37 @@ public sealed class InferenceComponentsTests
         Assert.Equal("ABC1D23", normalized.NormalizedPlate);
         Assert.Equal(1, normalized.CorrectionCount);
     }
+
+    [Fact]
+    public void CtcDecodeNmsAndPooledGenerator_HandleNaNNonZeroBlankOverflowAndBufferReturn()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => CtcGreedyDecoder.Decode([1f, 2f], 1, 2, "ABC".AsSpan(), blankIndex: 2));
+        Assert.Throws<ArgumentException>(() => CtcGreedyDecoder.Decode([1f, 2f], 50_000, 50_000, "ABC".AsSpan(), blankIndex: 0));
+
+        float[] logitsWithNaN =
+        [
+            8f, -2f, -2f, -2f,
+            float.NaN, 9f, -2f, -2f,
+            8f, -2f, -2f, -2f
+        ];
+        var decoded = CtcGreedyDecoder.Decode(logitsWithNaN, timeSteps: 3, numClasses: 4, "ABC".AsSpan(), blankIndex: 3);
+        Assert.Equal("AA", decoded.Text);
+        Assert.True(double.IsFinite(decoded.AverageConfidence) && decoded.AverageConfidence > 0.90);
+
+        Span<Detection> nonFiniteBoxes =
+        [
+            new Detection(new BoundingBox(float.NaN, 0.2f, 0.3f, 0.2f), 0.99f, 0),
+            new Detection(new BoundingBox(0.1f, 0.2f, float.PositiveInfinity, 0.2f), 0.95f, 0),
+            new Detection(new BoundingBox(0.2f, 0.3f, 0.4f, 0.2f), float.NaN, 0),
+            new Detection(new BoundingBox(0.2f, 0.3f, 0.4f, 0.2f), 0.88f, 0)
+        ];
+        var kept = NonMaxSuppression.FilterInPlace(nonFiniteBoxes);
+        Assert.Equal(1, kept);
+        Assert.Equal(0.88f, nonFiniteBoxes[0].Confidence);
+
+        var generator = new SyntheticPlateFrameGenerator();
+        var pooledFrame = generator.GenerateFrame("G1", "ABC1D23", DateTimeOffset.UtcNow, injectBlur: true, includeImageDataUrl: true, rentFromPool: true);
+        Assert.True(pooledFrame.IsPooledBuffer);
+        pooledFrame.ReleaseBuffer();
+    }
 }

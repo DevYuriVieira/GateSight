@@ -98,3 +98,16 @@ Record of core engineering decisions in GateSight, including context, rejected a
 - **Consequences:**
   - (+) Eliminates per-write WAL header re-verification overhead and keeps end-to-end P95 well below the 50 ms budget under concurrent load.
   - (+) Bounds in-flight frame memory under camera floods, automatically releasing pooled RGB buffers and incrementing `gatesight.frames.dropped_total{reason="backpressure"}`.
+
+---
+
+## ADR-009: Configurable Fail-Open vs. Strict Audit-First Actuation and Zero-LOH Frame Ingestion
+
+- **Status:** Accepted
+- **Context:** Edge access lanes operate across two distinct risk profiles: commercial parking/residential gates prioritize uninterrupted traffic flow if flash storage degrades (*fail-open* physical priority), whereas high-security/bonded facilities forbid barrier actuation unless the audit record is durably persisted (*fail-closed* audit priority). Additionally, decoding `320×180` RGB24 frames (`172,800 B > 85,000 B` LOH threshold) via `Convert.FromBase64String` would allocate on the .NET Large Object Heap under sustained HTTP ingestion.
+- **Decision:**
+  1. Make actuation ordering explicit via `Gate:RequireAuditBeforeOpen` (`false` by default for fail-open physical priority; `true` to require durable SQLite WAL `gate_passages + outbox_events` commit before pulsing `IBarrierActuator`).
+  2. Decode incoming base64 frames directly into `ArrayPool<byte>.Shared` buffers via `Convert.TryFromBase64Chars` (`FrameEnvelope.IsPooledBuffer = true`), deterministically returning buffers on synchronous completion, async `DropOldest` eviction, or `FrameConsumerWorker` completion.
+  3. Serialize L2 SQLite policy writes with L1 `FrozenPolicyCache` swaps through `PolicySyncGate` while keeping hot-path L1 reads 100% lock-free, and provide `Security:ProtectReadEndpoints` for Zero-Trust/LGPD deployments.
+- **Consequences:**
+  - (+) Eliminates LOH allocations on raw frame ingestion and synthetic bursts, guarantees strict L2↔L1 policy linearizability, and supports both commercial fail-open and high-security audit-first deployments via configuration.

@@ -189,6 +189,24 @@ public sealed class NonFunctionalQualityTests : IDisposable
         Assert.Contains("function escapeHtml", appJs);
         Assert.DoesNotContain("${p.ownerLabel ||", appJs);
 
+        using var zeroTrustFactory = CreateFactory(apiKey: "zt-key-77", protectReadEndpoints: true);
+        using var ztClient = zeroTrustFactory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/state")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/passages")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/policies")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/sync/outbox")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/gate/stream")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ztClient.GetAsync("/api/policies?api_key=zt-key-77")).StatusCode);
+
+        using var ztAuthReq = new HttpRequestMessage(HttpMethod.Get, "/api/policies");
+        ztAuthReq.Headers.Add("X-Api-Key", "zt-key-77");
+        Assert.Equal(HttpStatusCode.OK, (await ztClient.SendAsync(ztAuthReq)).StatusCode);
+
+        using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var sseAuthRes = await ztClient.GetAsync("/api/gate/stream?api_key=zt-key-77", HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+        Assert.Equal(HttpStatusCode.OK, sseAuthRes.StatusCode);
+
         using var sqliReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/'; DROP TABLE plate_policies; --")
         {
             Content = JsonContent.Create(new { accessRule = "Authorized" })
@@ -232,7 +250,7 @@ public sealed class NonFunctionalQualityTests : IDisposable
         Assert.DoesNotContain("_ms_milliseconds_bucket", body);
     }
 
-    private WebApplicationFactory<Program> CreateFactory(string? apiKey = null) =>
+    private WebApplicationFactory<Program> CreateFactory(string? apiKey = null, bool protectReadEndpoints = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
@@ -242,7 +260,8 @@ public sealed class NonFunctionalQualityTests : IDisposable
                     ["Storage:DatabasePath"] = _dbPath,
                     ["Storage:SeedDemoPolicies"] = "true",
                     ["Sync:PollIntervalMs"] = "100",
-                    ["Security:ApiKey"] = apiKey ?? string.Empty
+                    ["Security:ApiKey"] = apiKey ?? string.Empty,
+                    ["Security:ProtectReadEndpoints"] = protectReadEndpoints.ToString()
                 });
             });
         });

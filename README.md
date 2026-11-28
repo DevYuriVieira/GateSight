@@ -60,8 +60,8 @@ GateSight.sln
 ├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
 ├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # 139 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
-    ├── GateSight.IntegrationTests/  # 38 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
+    ├── GateSight.UnitTests/         # 140 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
+    ├── GateSight.IntegrationTests/  # 39 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
     ├── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
     └── k6/                          # k6 smoke, load, 40-VU spike, and offline-WAL chaos scripts
 ```
@@ -181,7 +181,7 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 | [docs/DOMAIN-AND-PIPELINE.md](docs/DOMAIN-AND-PIPELINE.md) | Mercosul/Legacy rules, positional OCR correction table, consensus algorithm, anti-passback, and sub-50ms stage budget. |
 | [docs/STORAGE-AND-OFFLINE-SYNC.md](docs/STORAGE-AND-OFFLINE-SYNC.md) | SQLite WAL pragmas and schema, atomic L1 cache swap, outbox retry policy, and failure matrix. |
 | [docs/API-CONTRACTS-AND-INTEGRATION.md](docs/API-CONTRACTS-AND-INTEGRATION.md) | REST contracts, SSE event catalog, `ParkMesh` adapter mapping, and visual console spec. |
-| [docs/ADRS.md](docs/ADRS.md) | Architectural Decision Records (`ADR-001` to `ADR-008`). |
+| [docs/ADRS.md](docs/ADRS.md) | Architectural Decision Records (`ADR-001` to `ADR-009`). |
 | [docs/ROADMAP-AND-TESTING.md](docs/ROADMAP-AND-TESTING.md) | 3-phase execution plan, test strategy, and OpenTelemetry metrics catalog. |
 | [docs/TESTING-STRATEGY-AND-MATRIX.md](docs/TESTING-STRATEGY-AND-MATRIX.md) | Full ISTQB test pyramid, trait filters, traceability matrix, and code coverage baseline. |
 | [docs/BENCHMARKS-PHASE1.md](docs/BENCHMARKS-PHASE1.md) | Measured BenchmarkDotNet latency and allocation report. |

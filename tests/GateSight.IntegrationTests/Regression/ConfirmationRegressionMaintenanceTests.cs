@@ -2,16 +2,20 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GateSight.Application.Abstractions;
+using GateSight.Application.Pipeline;
 using GateSight.Application.Sync;
+using GateSight.Domain.Consensus;
 using GateSight.Domain.Decisions;
 using GateSight.Domain.Events;
 using GateSight.Domain.Plates;
 using GateSight.Domain.Policies;
+using GateSight.Inference.Synthetic;
 using GateSight.Storage.Cache;
 using GateSight.Storage.Sqlite;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -329,6 +333,68 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, delFormatted.StatusCode);
     }
 
+    [Fact]
+    [Trait("TestType", "Regression")]
+    [Trait("TestTechnique", "WhiteBox")]
+    public async Task REG04_StrictAuditFirstModeAndConcurrentBulkPlusSinglePolicySync_MaintainInvariants()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 28, 18, 0, 0, TimeSpan.Zero));
+        var cache = new FrozenPolicyCache([new PlatePolicy("SEC1A23", AccessRule.Authorized, VehicleType.EV)]);
+        var engine = new DeterministicAnprEngine();
+        await engine.WarmupAsync();
+        var generator = new SyntheticPlateFrameGenerator();
+
+        var failClosedActuator = new CountingActuator();
+        var failClosedPipeline = new GateProcessingPipeline(
+            engine,
+            new MultiFrameConsensusAggregator(new ConsensusOptions { MinVotesRequired = 1, MinWeightedScore = 0.80 }, time),
+            new GateDecisionEngine(cache, new AntiPassbackGuard(timeProvider: time), timeProvider: time),
+            new ThrowingStorage(),
+            new NetworkFaultToggle(),
+            failClosedActuator,
+            timeProvider: time,
+            requireAuditBeforeOpen: true);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            failClosedPipeline.ProcessFrameAsync(generator.GenerateFrame("GATE-STRICT", "SEC1A23", time.GetUtcNow())));
+        Assert.Equal(0, failClosedActuator.Count);
+
+        using var factory = CreateFactory(seedDemo: false);
+        using var client = factory.CreateClient();
+
+        var concurrentWrites = new List<Task<HttpResponseMessage>>();
+        for (var i = 0; i < 8; i++)
+        {
+            var idx = i;
+            concurrentWrites.Add(client.PostAsJsonAsync("/api/policies/bulk", new
+            {
+                items = new[]
+                {
+                    new { plate = $"LNR{idx}A11", accessRule = "Authorized", vehicleType = "EV", ownerLabel = $"Batch {idx}" }
+                }
+            }));
+            concurrentWrites.Add(client.PutAsJsonAsync($"/api/policies/SNG{idx}B22", new
+            {
+                accessRule = "Vip",
+                vehicleType = "SUV",
+                ownerLabel = $"Single {idx}"
+            }));
+        }
+
+        var writeResults = await Task.WhenAll(concurrentWrites);
+        Assert.All(writeResults, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+
+        var l2Policies = await factory.Services.GetRequiredService<IEdgeStorage>().LoadPoliciesAsync();
+        var l1Policies = factory.Services.GetRequiredService<IPolicyCache>().GetAll();
+        Assert.Equal(l2Policies.Count, l1Policies.Count);
+        Assert.Equal(16, l1Policies.Count);
+
+        var channel = factory.Services.GetRequiredService<FrameIngestionChannel>();
+        channel.Complete();
+        var closedEnqueue = await client.PostAsJsonAsync("/api/gate/frames/async", new { gateId = "G1", plateHint = "ABC1D23" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, closedEnqueue.StatusCode);
+    }
+
     private SqliteEdgeStore CreateStore() =>
         new(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = _dbPath }));
 
@@ -357,5 +423,38 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
 
         public Task<SyncDispatchResult> SendAsync(OutboxMessage message, CancellationToken cancellationToken = default) =>
             Task.FromResult(new SyncDispatchResult(true));
+    }
+
+    private sealed class CountingActuator : IBarrierActuator
+    {
+        public int Count { get; private set; }
+
+        public ValueTask ActuateAsync(GateDecision decision, CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ThrowingStorage : IEdgeStorage
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<PlatePolicy>> LoadPoliciesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<PlatePolicy>>([]);
+        public Task<PlatePolicy> UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default) => Task.FromResult(policy);
+        public Task<int> BulkUpsertPoliciesAsync(IReadOnlyList<PlatePolicy> policies, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<bool> DeletePolicyAsync(string normalizedPlate, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task RecordPassageAndOutboxAsync(GatePassageRecord passage, OutboxMessage? outboxMessage, CancellationToken cancellationToken = default) =>
+            throw new IOException("Simulated flash storage write failure");
+        public Task<IReadOnlyList<GatePassageRecord>> GetRecentPassagesAsync(int limit = 50, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GatePassageRecord>>([]);
+        public Task<IReadOnlyList<OutboxMessage>> GetDueOutboxMessagesAsync(DateTimeOffset utcNow, int batchSize = 20, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<OutboxMessage>>([]);
+        public Task<IReadOnlyList<OutboxMessage>> GetRecentOutboxMessagesAsync(int limit = 50, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<OutboxMessage>>([]);
+        public Task<OutboxCounts> GetOutboxCountsAsync(CancellationToken cancellationToken = default) => Task.FromResult(default(OutboxCounts));
+        public Task MarkOutboxSentAsync(Guid eventId, DateTimeOffset sentAtUtc, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task MarkOutboxRetryAsync(Guid eventId, int attemptCount, DateTimeOffset nextAttemptUtc, string error, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task MarkOutboxDeadLetterAsync(Guid eventId, int attemptCount, string error, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<int> ResetPendingAttemptsToNowAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<int> ReplayDeadLettersAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default, DateTimeOffset? passagesOlderThanUtc = null) =>
+            Task.FromResult(default(RetentionCleanupResult));
     }
 }
