@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore GateSight.sln
+
+      - name: Build (Release, warnings as errors)
+        run: dotnet build GateSight.sln --no-restore -c Release
+
+      - name: Run Unit & Black-Box / White-Box tests
+        run: dotnet test GateSight.sln --no-build -c Release --filter "TestLevel=Unit" --verbosity normal
+
+      - name: Run Integration, System, Acceptance & Regression tests with Coverage
+        run: >
+          dotnet test GateSight.sln --no-build -c Release
+          --filter "TestLevel!=Unit"
+          --collect:"XPlat Code Coverage"
+          --results-directory TestResults
+          --verbosity normal
+
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobertura-coverage
+          path: TestResults/**/coverage.cobertura.xml
