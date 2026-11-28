@@ -30,20 +30,30 @@ public sealed class SqliteConnectionFactory
         _connectionString = builder.ToString();
     }
 
-    public async Task<SqliteConnection> CreateOpenConnectionAsync(CancellationToken cancellationToken = default)
+    public async Task<SqliteConnection> CreateOpenConnectionAsync(
+        bool configureWalMode = false,
+        CancellationToken cancellationToken = default)
     {
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"""
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA busy_timeout = {_options.BusyTimeoutMs};
-            PRAGMA foreign_keys = ON;
-            PRAGMA temp_store = MEMORY;
-            PRAGMA cache_size = -{_options.CacheSizeKb};
-            """;
+        cmd.CommandText = configureWalMode
+            ? $"""
+               PRAGMA journal_mode = WAL;
+               PRAGMA synchronous = NORMAL;
+               PRAGMA busy_timeout = {_options.BusyTimeoutMs};
+               PRAGMA foreign_keys = ON;
+               PRAGMA temp_store = MEMORY;
+               PRAGMA cache_size = -{_options.CacheSizeKb};
+               """
+            : $"""
+               PRAGMA synchronous = NORMAL;
+               PRAGMA busy_timeout = {_options.BusyTimeoutMs};
+               PRAGMA foreign_keys = ON;
+               PRAGMA temp_store = MEMORY;
+               PRAGMA cache_size = -{_options.CacheSizeKb};
+               """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         return connection;

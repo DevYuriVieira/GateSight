@@ -116,16 +116,23 @@ public static class RgbToTensorPreprocessor
         var scaleX = (float)roiW / targetWidth;
         var scaleY = (float)roiH / targetHeight;
 
+        Span<int> srcXOffsets = targetWidth <= 512 ? stackalloc int[targetWidth] : new int[targetWidth];
+        for (var x = 0; x < targetWidth; x++)
+        {
+            var srcX = Math.Min(roiX + (int)(x * scaleX), sourceWidth - 1);
+            srcXOffsets[x] = srcX * 3;
+        }
+
+        var rowStride = sourceWidth * 3;
         for (var y = 0; y < targetHeight; y++)
         {
             var srcY = Math.Min(roiY + (int)(y * scaleY), sourceHeight - 1);
-            var srcRowOffset = srcY * sourceWidth * 3;
+            var srcRowOffset = srcY * rowStride;
             var dstRowOffset = y * targetWidth;
 
             for (var x = 0; x < targetWidth; x++)
             {
-                var srcX = Math.Min(roiX + (int)(x * scaleX), sourceWidth - 1);
-                var srcIdx = srcRowOffset + (srcX * 3);
+                var srcIdx = srcRowOffset + srcXOffsets[x];
                 var dstIdx = dstRowOffset + x;
 
                 rPlane[dstIdx] = rgb24Pixels[srcIdx] * inv255;

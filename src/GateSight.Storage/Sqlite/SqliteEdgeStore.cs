@@ -12,6 +12,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 {
     private readonly SqliteConnectionFactory _connectionFactory;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private SqliteConnection? _writerConnection;
 
     public SqliteEdgeStore(SqliteConnectionFactory connectionFactory)
     {
@@ -23,7 +24,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: true, cancellationToken).ConfigureAwait(false);
             await SchemaInitializer.InitializeAsync(conn, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -34,7 +35,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 
     public async Task<string> GetJournalModeAsync(CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA journal_mode;";
         var result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
@@ -43,7 +44,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 
     public async Task<IReadOnlyList<PlatePolicy>> LoadPoliciesAsync(CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT plate, access_rule, vehicle_type, owner_label, valid_until_utc, version, updated_at_utc
@@ -75,7 +76,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO plate_policies (plate, access_rule, vehicle_type, owner_label, valid_until_utc, version, updated_at_utc)
@@ -113,7 +114,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM plate_policies WHERE plate = $plate;";
             cmd.Parameters.AddWithValue("$plate", normalizedPlate.Trim().ToUpperInvariant());
@@ -136,7 +137,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
             try
@@ -224,7 +225,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         int limit = 50,
         CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT passage_id, gate_id, plate, plate_format, vehicle_type, decision,
@@ -270,7 +271,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         int batchSize = 20,
         CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT event_id, idempotency_key, event_type, payload_json,
@@ -291,7 +292,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         int limit = 50,
         CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT event_id, idempotency_key, event_type, payload_json,
@@ -308,7 +309,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 
     public async Task<OutboxCounts> GetOutboxCountsAsync(CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT status, COUNT(*)
@@ -348,7 +349,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE outbox_events
@@ -377,7 +378,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE outbox_events
@@ -408,7 +409,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE outbox_events
@@ -433,7 +434,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE outbox_events
@@ -454,7 +455,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE outbox_events
@@ -475,8 +476,26 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 
     public void Dispose()
     {
+        _writerConnection?.Dispose();
+        _writerConnection = null;
         _connectionFactory.ClearPool();
         _writeLock.Dispose();
+    }
+
+    private async Task<SqliteConnection> GetOrOpenWriterConnectionAsync(
+        bool configureWalMode,
+        CancellationToken cancellationToken)
+    {
+        if (_writerConnection is { State: System.Data.ConnectionState.Open })
+        {
+            return _writerConnection;
+        }
+
+        _writerConnection?.Dispose();
+        _writerConnection = await _connectionFactory
+            .CreateOpenConnectionAsync(configureWalMode, cancellationToken)
+            .ConfigureAwait(false);
+        return _writerConnection;
     }
 
     private static async Task<IReadOnlyList<OutboxMessage>> ReadOutboxMessagesAsync(
