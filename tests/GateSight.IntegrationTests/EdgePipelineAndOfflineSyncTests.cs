@@ -134,7 +134,6 @@ public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
         var target = new RecordingSyncTarget();
         var generator = new SyntheticPlateFrameGenerator();
 
-        // Phase A: Operate completely offline, persist 2 vehicles in SQLite WAL, then simulate process restart.
         using (var storeBeforeRestart = CreateStore())
         {
             await storeBeforeRestart.InitializeAsync();
@@ -178,7 +177,6 @@ public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
                 time.Advance(TimeSpan.FromSeconds(1));
             }
 
-            // Attempt drain while offline: events stay Pending and nothing hits downstream target.
             var offlineDrain = await syncBeforeRestart.DrainOnceAsync();
             Assert.Equal(2, offlineDrain.DeferredOffline);
             Assert.Equal(0, offlineDrain.Sent);
@@ -188,7 +186,6 @@ public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
             Assert.Equal(new OutboxCounts(Pending: 2, Sent: 0, DeadLetter: 0), offlineCounts);
         }
 
-        // Phase B: Open a brand-new SqliteEdgeStore on the same .db file, reconnect network, and drain immediately.
         using (var storeAfterRestart = CreateStore())
         {
             await storeAfterRestart.InitializeAsync();
@@ -214,7 +211,6 @@ public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
             Assert.Equal(2, target.DeliveredMessages.Count);
             Assert.Equal(2, target.DeliveredMessages.Select(m => m.IdempotencyKey).Distinct().Count());
 
-            // Second drain must be a no-op (zero duplicates).
             var secondDrain = await syncAfterRestart.DrainOnceAsync();
             Assert.Equal(0, secondDrain.Processed);
             Assert.Equal(2, target.DeliveredMessages.Count);
@@ -252,28 +248,23 @@ public sealed class EdgePipelineAndOfflineSyncTests : IDisposable
             NullLogger<OutboxSyncService>.Instance,
             timeProvider: time);
 
-        // Attempt 1 -> 503 retry (1s backoff)
         var d1 = await syncService.DrainOnceAsync();
         Assert.Equal(1, d1.Retried);
         Assert.Equal(0, d1.Sent);
 
-        // Before backoff elapses -> not due yet
         time.Advance(TimeSpan.FromMilliseconds(500));
         Assert.Equal(0, (await syncService.DrainOnceAsync()).Processed);
 
-        // Attempt 2 -> 503 retry (2s backoff)
         time.Advance(TimeSpan.FromMilliseconds(600));
         var d2 = await syncService.DrainOnceAsync();
         Assert.Equal(1, d2.Retried);
 
-        // Attempt 3 -> 200 OK with the exact same IdempotencyKey
         time.Advance(TimeSpan.FromSeconds(3));
         var d3 = await syncService.DrainOnceAsync();
         Assert.Equal(1, d3.Sent);
         Assert.Equal(3, flakyTarget.ReceivedKeys.Count);
         Assert.All(flakyTarget.ReceivedKeys, k => Assert.Equal(idempotencyKey1, k));
 
-        // Now verify DeadLetter transition when max_attempts is exhausted, followed by DeadLetter replay.
         var passageId2 = Guid.CreateVersion7(time.GetUtcNow());
         var eventId2 = Guid.CreateVersion7(time.GetUtcNow());
         await store.RecordPassageAndOutboxAsync(

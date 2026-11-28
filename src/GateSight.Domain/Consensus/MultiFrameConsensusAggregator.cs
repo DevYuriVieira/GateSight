@@ -3,10 +3,6 @@ using GateSight.Domain.Plates;
 
 namespace GateSight.Domain.Consensus;
 
-/// <summary>
-/// Thread-safe sliding-window multi-frame consensus aggregator partitioned by <c>GateId</c>.
-/// Implements confidence-weighted voting, tie protection, and high-confidence consecutive fast-track.
-/// </summary>
 public sealed class MultiFrameConsensusAggregator
 {
     private const double ScoreTieEpsilon = 1e-9;
@@ -81,7 +77,6 @@ public sealed class MultiFrameConsensusAggregator
                 return BuildNonReachedResult(ConsensusStatus.DroppedLowConfidence, observation.GateId, gateState);
             }
 
-            // Ignore already-expired out-of-order frames
             if (effectiveTimestamp < cutoff)
             {
                 return BuildNonReachedResult(ConsensusStatus.Pending, observation.GateId, gateState);
@@ -99,7 +94,6 @@ public sealed class MultiFrameConsensusAggregator
                 clampedConfidence,
                 effectiveTimestamp));
 
-            // 1. Check Fast-Track: N consecutive high-confidence frames agreeing on the same plate
             if (_options.FastTrackMinVotes > 0 && IsFastTrackTriggered(gateState, observation.Plate))
             {
                 var candidates = AggregateCandidates(gateState);
@@ -118,7 +112,6 @@ public sealed class MultiFrameConsensusAggregator
                     Candidates: candidates);
             }
 
-            // 2. Standard confidence-weighted quorum with strict leader tie-protection
             var aggregated = AggregateCandidates(gateState);
             if (aggregated.Length > 0)
             {

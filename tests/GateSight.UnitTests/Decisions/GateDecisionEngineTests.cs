@@ -35,7 +35,6 @@ public sealed class GateDecisionEngineTests
         Assert.Equal(VehicleType.EV, decision.VehicleType);
         Assert.Equal("Mensalista #104", decision.OwnerLabel);
 
-        // Immediate repeat on same gate within cooldown -> DebounceIgnored
         time.Advance(TimeSpan.FromSeconds(5));
         var debounced = engine.Evaluate("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.96, 3);
 
@@ -46,7 +45,6 @@ public sealed class GateDecisionEngineTests
         Assert.False(debounced.ShouldEnqueueOutbox);
         Assert.Equal(TimeSpan.FromSeconds(10), debounced.RemainingCooldown);
 
-        // After cooldown expires -> Allowed again
         time.Advance(TimeSpan.FromSeconds(11));
         var allowedAgain = engine.Evaluate("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.95, 3);
         Assert.Equal(DecisionOutcome.Allow, allowedAgain.Outcome);
@@ -71,7 +69,6 @@ public sealed class GateDecisionEngineTests
         Assert.True(decision.ShouldPersistAudit);
         Assert.True(decision.ShouldEnqueueOutbox);
 
-        // Operator immediately clears the blacklist and authorizes the plate -> must work without waiting 15s cooldown
         cache.Upsert(new PlatePolicy("BAD0X99", AccessRule.Authorized, VehicleType.Standard));
         var afterRelease = engine.Evaluate("GATE-N1", "BAD0X99", PlateFormat.Mercosul, 0.93, 3);
         Assert.Equal(DecisionOutcome.Allow, afterRelease.Outcome);
@@ -168,10 +165,10 @@ public sealed class GateDecisionEngineTests
 
         (string RawOcr, double Confidence)[] frames =
         [
-            ("ABC1D28", 0.71),   // blurry misread
-            ("ABC-1D23", 0.91),  // clean with hyphen
-            ("A8C1D23", 0.89),   // 8->B corrected (0.89 * 0.97 = 0.8633)
-            ("abc 1d23", 0.94)   // lowercase with space
+            ("ABC1D28", 0.71),
+            ("ABC-1D23", 0.91),
+            ("A8C1D23", 0.89),
+            ("abc 1d23", 0.94)
         ];
 
         ConsensusResult? finalConsensus = null;

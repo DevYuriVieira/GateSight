@@ -141,7 +141,6 @@ public sealed class DeterministicAnprEngine : IAnprEngine
 
         if (injectBlur)
         {
-            // Simulate a motion-blurred frame misreading the final digit with degraded confidence.
             clean[6] = clean[6] == '8' ? '3' : '8';
             return (new string(clean), 0.71);
         }

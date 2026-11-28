@@ -14,7 +14,6 @@ namespace GateSight.UnitTests.BlackBox;
 [Trait("TestTechnique", "BlackBox")]
 public sealed class BlackBoxDesignTechniqueTests
 {
-    // --- Equivalence Partitioning (EP) ---
 
     [Theory]
     [InlineData("ABC1D23", true, PlateFormat.Mercosul)]
@@ -34,8 +33,6 @@ public sealed class BlackBoxDesignTechniqueTests
         Assert.Equal(expectedValid, result.IsValid);
         Assert.Equal(expectedFormat, result.Format);
     }
-
-    // --- Boundary Value Analysis (BVA) ---
 
     [Theory]
     [InlineData("ABC1D23", 0, true)]
@@ -158,8 +155,6 @@ public sealed class BlackBoxDesignTechniqueTests
         Assert.Equal(expectedKept, kept);
     }
 
-    // --- Decision Table Testing ---
-
     [Theory]
     [InlineData(true, true, false, AccessRule.Authorized, GateMode.StrictWhitelistOnly, DecisionOutcome.DebounceIgnored, DecisionReason.AntiPassbackCooldown, false, false, false)]
     [InlineData(false, true, false, AccessRule.Blacklisted, GateMode.OpenVisitorAllowed, DecisionOutcome.DenyBlacklisted, DecisionReason.BlacklistedPolicy, false, true, true)]
@@ -208,8 +203,6 @@ public sealed class BlackBoxDesignTechniqueTests
         Assert.Equal(expectedOutbox, decision.ShouldEnqueueOutbox);
     }
 
-    // --- State Transition Testing ---
-
     [Fact]
     public void StateTransition_GateLifecycle_TransitionsThroughDenyAllowDebounceAndReopen()
     {
@@ -218,24 +211,20 @@ public sealed class BlackBoxDesignTechniqueTests
         var guard = new AntiPassbackGuard(new AntiPassbackOptions { CooldownDuration = TimeSpan.FromSeconds(15) }, time);
         var engine = new GateDecisionEngine(cache, guard, new GateDecisionOptions { Mode = GateMode.StrictWhitelistOnly }, time);
 
-        // State 1: Blacklisted -> Denied
         var s1 = engine.Evaluate("GATE-ST", "STR1A23", PlateFormat.Mercosul, 0.93, 3);
         Assert.Equal(BarrierState.Denied, s1.BarrierState);
         Assert.Equal(DecisionOutcome.DenyBlacklisted, s1.Outcome);
 
-        // State 2: Policy updated to Authorized -> Open (no cooldown blocked it)
         cache.Upsert(new PlatePolicy("STR1A23", AccessRule.Authorized));
         var s2 = engine.Evaluate("GATE-ST", "STR1A23", PlateFormat.Mercosul, 0.94, 3);
         Assert.Equal(BarrierState.Open, s2.BarrierState);
         Assert.Equal(DecisionOutcome.Allow, s2.Outcome);
 
-        // State 3: Duplicate read during cooldown -> DebounceIgnored
         time.Advance(TimeSpan.FromSeconds(4));
         var s3 = engine.Evaluate("GATE-ST", "STR1A23", PlateFormat.Mercosul, 0.95, 3);
         Assert.Equal(DecisionOutcome.DebounceIgnored, s3.Outcome);
         Assert.False(s3.ShouldOpenBarrier);
 
-        // State 4: Policy revoked + cooldown expired -> Denied (Unknown)
         cache.Remove("STR1A23");
         time.Advance(TimeSpan.FromSeconds(12));
         var s4 = engine.Evaluate("GATE-ST", "STR1A23", PlateFormat.Mercosul, 0.95, 3);

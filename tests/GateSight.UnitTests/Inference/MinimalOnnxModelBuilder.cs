@@ -21,7 +21,7 @@ internal static class MinimalOnnxModelBuilder
         var opsetProto = EncodeOpsetProto(version: 13);
 
         using var ms = new MemoryStream();
-        WriteVarintField(ms, fieldNumber: 1, value: 8); // ir_version = 8
+        WriteVarintField(ms, fieldNumber: 1, value: 8);
         WriteBytesField(ms, fieldNumber: 7, graphProto);
         WriteBytesField(ms, fieldNumber: 8, opsetProto);
         return ms.ToArray();
@@ -58,7 +58,7 @@ internal static class MinimalOnnxModelBuilder
         using var ms = new MemoryStream();
         WriteStringField(ms, fieldNumber: 1, name);
         WriteBytesField(ms, fieldNumber: 5, tensorProto);
-        WriteVarintField(ms, fieldNumber: 20, value: 4); // AttributeType.TENSOR
+        WriteVarintField(ms, fieldNumber: 20, value: 4);
         return ms.ToArray();
     }
 
@@ -70,7 +70,7 @@ internal static class MinimalOnnxModelBuilder
             WriteVarintField(ms, fieldNumber: 1, d);
         }
 
-        WriteVarintField(ms, fieldNumber: 2, value: 1); // DataType.FLOAT
+        WriteVarintField(ms, fieldNumber: 2, value: 1);
 
         var raw = new byte[values.Length * sizeof(float)];
         for (var i = 0; i < values.Length; i++)
@@ -78,7 +78,7 @@ internal static class MinimalOnnxModelBuilder
             BinaryPrimitives.WriteSingleLittleEndian(raw.AsSpan(i * 4, 4), values[i]);
         }
 
-        WriteBytesField(ms, fieldNumber: 9, raw); // raw_data
+        WriteBytesField(ms, fieldNumber: 9, raw);
         return ms.ToArray();
     }
 
@@ -93,7 +93,7 @@ internal static class MinimalOnnxModelBuilder
         }
 
         using var tensorTypeMs = new MemoryStream();
-        WriteVarintField(tensorTypeMs, fieldNumber: 1, value: 1); // FLOAT
+        WriteVarintField(tensorTypeMs, fieldNumber: 1, value: 1);
         WriteBytesField(tensorTypeMs, fieldNumber: 2, shapeMs.ToArray());
 
         using var typeMs = new MemoryStream();

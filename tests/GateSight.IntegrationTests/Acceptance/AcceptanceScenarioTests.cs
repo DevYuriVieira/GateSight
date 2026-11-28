@@ -42,10 +42,8 @@ public sealed class AcceptanceScenarioTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Given internet connectivity is lost
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = true })).StatusCode);
 
-        // When an authorized subscriber arrives
         var response = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-N1",
@@ -54,7 +52,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
             includeImageDataUrl = false
         });
 
-        // Then the barrier opens under 50ms and queues the passage durably in SQLite WAL
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Allow", json.GetProperty("decision").GetString());
@@ -69,7 +66,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Given a degraded camera burst with 1 blurry misread + 1 OCR confusion frame
         var response = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-N1",
@@ -80,7 +76,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
             includeImageDataUrl = false
         });
 
-        // Then Mercosul positional correction + multi-frame consensus admits the true plate
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(json.GetProperty("consensusReached").GetBoolean());
@@ -96,7 +91,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Given a blacklisted vehicle approaches the barrier
         var blocked = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-SEC",
@@ -108,7 +102,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
         Assert.Equal("DenyBlacklisted", blockedJson.GetProperty("decision").GetString());
         Assert.False(blockedJson.GetProperty("barrierOpened").GetBoolean());
 
-        // When the operator clears the alert via PUT /api/policies/{plate}
         var overrideRes = await client.PutAsJsonAsync("/api/policies/BAD0X99", new
         {
             accessRule = "Authorized",
@@ -117,7 +110,6 @@ public sealed class AcceptanceScenarioTests : IDisposable
         });
         Assert.Equal(HttpStatusCode.OK, overrideRes.StatusCode);
 
-        // Then the vehicle is admitted immediately via lock-free L1 atomic swap
         var admitted = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-SEC",

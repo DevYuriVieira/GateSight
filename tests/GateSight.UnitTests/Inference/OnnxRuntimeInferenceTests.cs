@@ -42,7 +42,6 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
         var detectorPath = Path.Combine(_tempDir, "detector.onnx");
         var ocrPath = Path.Combine(_tempDir, "ocr.onnx");
 
-        // Two overlapping plate detections so real NMS selects the 0.94 box and suppresses the 0.70 duplicate
         float[] detectorOutput =
         [
             0.50f, 0.50f, 0.40f, 0.20f, 0.94f,
@@ -55,7 +54,6 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
             detectorOutput);
         await File.WriteAllBytesAsync(detectorPath, detectorBytes);
 
-        // CTC logits decoding to "ABC1D23" over 7 timesteps with blank at index 0
         var ocrLogits = BuildCtcLogitsForPlate("ABC1D23");
         var ocrBytes = MinimalOnnxModelBuilder.BuildConstantOutputModel(
             "input", [1, 3, 16, 32],
@@ -162,7 +160,7 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
         }
 
         pool.Dispose();
-        pool.Dispose(); // Idempotent dispose
+        pool.Dispose();
 
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await pool.RentAsync());
     }
@@ -174,12 +172,10 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
         var generator = new SyntheticPlateFrameGenerator();
         var engine = new DeterministicAnprEngine();
 
-        // Missing hint returns PlateDetected = false
         var noHintFrame = new FrameEnvelope("G1", new byte[32 * 32 * 3], 32, 32, DateTimeOffset.UtcNow, SyntheticHintPlate: null);
         var noHintResult = await engine.ProcessFrameAsync(noHintFrame);
         Assert.False(noHintResult.PlateDetected);
 
-        // Digit-position confusion fallback when letters 0..2 have no confusable characters (KMP1234 -> 1 becomes I)
         var digitConfFrame = generator.GenerateFrame(
             "G1",
             "KMP1234",
@@ -198,7 +194,6 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
         Assert.Equal("KMP1234", normalized.NormalizedPlate);
         Assert.Equal(PlateFormat.Legacy, normalized.Format);
 
-        // Verify generated PNG binary structure (signature, IHDR dimensions, IEND trailer)
         Assert.NotNull(digitConfFrame.ImageDataUrl);
         var pngBytes = Convert.FromBase64String(digitConfFrame.ImageDataUrl["data:image/png;base64,".Length..]);
         Assert.Equal([137, 80, 78, 71, 13, 10, 26, 10], pngBytes[..8]);

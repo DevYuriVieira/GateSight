@@ -16,7 +16,6 @@ public static class NonMaxSuppression
             return 0;
         }
 
-        // Compact candidates meeting minConfidence to the prefix of the span.
         var validCount = 0;
         for (var i = 0; i < detections.Length; i++)
         {
@@ -35,7 +34,6 @@ public static class NonMaxSuppression
 
         var active = detections[..validCount];
 
-        // Insertion sort by descending confidence (zero allocation; detection counts are small in ANPR).
         for (var i = 1; i < active.Length; i++)
         {
             var current = active[i];

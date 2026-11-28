@@ -27,7 +27,6 @@ public class HotPathBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        // Populate L1 FrozenDictionary with 10,000 policies (realistic large campus / mall edge node)
         var policies = new List<PlatePolicy>(10_000);
         for (var i = 0; i < 10_000; i++)
         {

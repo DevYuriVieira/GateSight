@@ -2,22 +2,12 @@ using System.Runtime.CompilerServices;
 
 namespace GateSight.Domain.Plates;
 
-/// <summary>
-/// Low-GC normalizer and positional OCR corrector for Brazilian license plates:
-/// Mercosul (LLLNLNN, e.g. ABC1D23) and Legacy (LLLNNNN, e.g. ABC1234).
-/// Operates over <see cref="ReadOnlySpan{T}"/> with stack allocation so invalid
-/// or noisy reads allocate 0 bytes on the managed heap.
-/// </summary>
 public static class MercosulPlateNormalizer
 {
     public const int PlateLength = 7;
     public const double CorrectionConfidencePenalty = 0.03;
     public const int DefaultMaxCorrections = 2;
 
-    /// <summary>
-    /// Normalizes a raw OCR plate string, applying positional corrections and confidence penalty.
-    /// Allocates 0 bytes when the input is invalid.
-    /// </summary>
     public static PlateNormalizationResult Normalize(
         ReadOnlySpan<char> rawInput,
         double rawConfidence = 1.0,
@@ -44,9 +34,6 @@ public static class MercosulPlateNormalizer
             AdjustedConfidence: adjustedConfidence);
     }
 
-    /// <summary>
-    /// Zero-allocation normalization into a caller-provided buffer of at least 7 characters.
-    /// </summary>
     public static bool TryNormalize(
         ReadOnlySpan<char> rawInput,
         Span<char> destination,
@@ -110,7 +97,6 @@ public static class MercosulPlateNormalizer
 
         var corrections = 0;
 
-        // Positions 0, 1, 2: always letters (A-Z)
         for (var i = 0; i <= 2; i++)
         {
             if (!TryNormalizeLetter(destination[i], out var normalized, out var corrected))
@@ -125,7 +111,6 @@ public static class MercosulPlateNormalizer
             }
         }
 
-        // Position 3: always digit (0-9)
         if (!TryNormalizeDigit(destination[3], out var digit3, out var corrected3))
         {
             return false;
@@ -152,7 +137,6 @@ public static class MercosulPlateNormalizer
             return false;
         }
 
-        // Positions 5, 6: always digits (0-9)
         for (var i = 5; i <= 6; i++)
         {
             if (!TryNormalizeDigit(destination[i], out var normalized, out var corrected))

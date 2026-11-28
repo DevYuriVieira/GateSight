@@ -31,7 +31,6 @@ public sealed class ApplicationAndDomainEdgeTests
         metrics.RecordFrameDropped("backpressure");
         metrics.RecordSyncAttempt("LocalSink", "success");
 
-        // Push 300 samples to force ring-buffer wrap-around past 256 capacity
         for (var i = 1; i <= 300; i++)
         {
             var outcomeType = (i % 3) switch
@@ -60,7 +59,6 @@ public sealed class ApplicationAndDomainEdgeTests
             metrics.RecordFrameProcessed(outcome);
         }
 
-        // Also record dropped invalid and low-confidence outcomes
         metrics.RecordFrameProcessed(new FrameProcessingOutcome(
             "G1", 301, new AnprInferenceResult(false, "", 0, default, 0.5, 0.5, 0, "Synthetic"),
             PlateNormalizationResult.Invalid,
@@ -110,7 +108,7 @@ public sealed class ApplicationAndDomainEdgeTests
             metrics: metrics);
 
         service.NotifyPendingWork();
-        service.NotifyPendingWork(); // Semaphore cap safety check
+        service.NotifyPendingWork();
 
         var batch = await service.DrainOnceAsync();
         Assert.Equal(2, batch.Processed);
@@ -119,7 +117,6 @@ public sealed class ApplicationAndDomainEdgeTests
         Assert.Contains(msg1.EventId, storage.RetriedIds);
         Assert.Contains(msg2.EventId, storage.DeadLetterIds);
 
-        // Caller cancellation must propagate cleanly
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DrainOnceAsync(cts.Token));
@@ -142,12 +139,10 @@ public sealed class ApplicationAndDomainEdgeTests
             new GateDecisionOptions { Mode = GateMode.OpenVisitorAllowed },
             time);
 
-        // Expired blacklist falls through to OpenVisitorAllowed
         var decision = engine.Evaluate("G1", "BLK1A23", PlateFormat.Mercosul, 0.94, 3);
         Assert.Equal(DecisionOutcome.Allow, decision.Outcome);
         Assert.Equal(DecisionReason.OpenVisitorMode, decision.Reason);
 
-        // NaN confidence frame is safely dropped by consensus aggregator
         var consensus = new MultiFrameConsensusAggregator(new ConsensusOptions(), time);
         var nanResult = consensus.Observe("G1", "ABC1D23", PlateFormat.Mercosul, double.NaN);
         Assert.Equal(ConsensusStatus.DroppedLowConfidence, nanResult.Status);

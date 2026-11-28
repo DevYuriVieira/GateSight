@@ -1,9 +1,5 @@
 namespace GateSight.Domain.Policies;
 
-/// <summary>
-/// Prevents duplicate barrier actuations for the same <c>(GateId, Plate)</c> within a configurable cooldown window.
-/// Thread-safe via <see cref="Lock"/> and deterministic via <see cref="TimeProvider"/>.
-/// </summary>
 public sealed class AntiPassbackGuard
 {
     private const int AutoPurgeWriteThreshold = 64;

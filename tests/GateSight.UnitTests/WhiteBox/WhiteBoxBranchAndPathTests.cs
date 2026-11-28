@@ -56,7 +56,6 @@ public sealed class WhiteBoxBranchAndPathTests
 
         aggregator.Observe(new FrameObservation("GATE-WB", "ABC1D23", PlateFormat.Mercosul, 0.90, default, baseTime.AddMilliseconds(600)));
 
-        // Out-of-order frame older than cutoff (600ms - 450ms = 150ms) is ignored without corrupting window
         var staleResult = aggregator.Observe(new FrameObservation("GATE-WB", "ABC1D23", PlateFormat.Mercosul, 0.95, default, baseTime));
         Assert.Equal(ConsensusStatus.Pending, staleResult.Status);
         Assert.Equal(1, Assert.Single(staleResult.Candidates).Votes);
@@ -83,7 +82,6 @@ public sealed class WhiteBoxBranchAndPathTests
 
         Assert.Equal(63, guard.TrackedCount);
 
-        // Advance past expiration and trigger the 64th write (AutoPurgeWriteThreshold)
         time.Advance(TimeSpan.FromSeconds(10));
         guard.Record("GATE-AP", "ZZZ9Z99");
 
@@ -122,7 +120,6 @@ public sealed class WhiteBoxBranchAndPathTests
             RgbToTensorPreprocessor.ConvertInto(new byte[12], 2, 2, tooSmall, 2, 2);
         });
 
-        // Edge ROI extending past 1.0 clamps safely without IndexOutOfRangeException
         var rgb = new byte[4 * 4 * 3];
         Array.Fill(rgb, (byte)255);
         using var edgeRoi = RgbToTensorPreprocessor.RentAndConvert(rgb, 4, 4, 2, 2, new BoundingBox(0.95f, 0.95f, 0.5f, 0.5f));
@@ -153,7 +150,6 @@ public sealed class WhiteBoxBranchAndPathTests
         Assert.Equal(string.Empty, CtcGreedyDecoder.Decode([], 0, 4, "ABC".AsSpan()).Text);
         Assert.Throws<ArgumentException>(() => CtcGreedyDecoder.Decode(new float[2], 2, 4, "ABC".AsSpan()));
 
-        // Blank index at end (class 3) and timeSteps > 256 exercises heap fallback buffer
         const int timeSteps = 260;
         const int numClasses = 4;
         var logits = new float[timeSteps * numClasses];
@@ -161,10 +157,10 @@ public sealed class WhiteBoxBranchAndPathTests
         {
             var cls = t switch
             {
-                0 => 0, // A
-                1 => 1, // B
-                2 => 2, // C
-                _ => 3  // blank
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                _ => 3
             };
             for (var c = 0; c < numClasses; c++)
             {

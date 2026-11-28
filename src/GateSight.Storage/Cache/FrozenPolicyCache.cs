@@ -5,11 +5,6 @@ using GateSight.Domain.Policies;
 
 namespace GateSight.Storage.Cache;
 
-/// <summary>
-/// Lock-free L1 policy cache backed by <see cref="FrozenDictionary{TKey,TValue}"/>.
-/// Reads use <see cref="Volatile.Read{T}"/> with zero locking and zero allocations;
-/// mutations build a fresh immutable snapshot off the hot path and swap atomically via <see cref="Interlocked.Exchange{T}"/>.
-/// </summary>
 public sealed class FrozenPolicyCache : IPolicyCache
 {
     private static readonly FrozenDictionary<string, PlatePolicy> EmptySnapshot =

@@ -107,7 +107,6 @@ public sealed class MercosulPlateNormalizerTests
     [Fact]
     public void Normalize_MoreThanMaxCorrections_ReturnsInvalidByDefaultAndCanBeConfigured()
     {
-        // 3 corrections: 0->O, 8->B, O->0
         const string heavilyDegraded = "08C1D2O";
 
         var defaultResult = MercosulPlateNormalizer.Normalize(heavilyDegraded.AsSpan(), rawConfidence: 0.90);
@@ -126,12 +125,12 @@ public sealed class MercosulPlateNormalizerTests
     [InlineData("   ")]
     [InlineData("ABC1D2")]
     [InlineData("ABC1D234")]
-    [InlineData("3BC1D23")] // 3 cannot map to a letter
-    [InlineData("7BC1D23")] // 7 cannot map to a letter
-    [InlineData("9BC1D23")] // 9 cannot map to a letter
-    [InlineData("ABCKD23")] // K cannot map to a digit
-    [InlineData("ABC1DX3")] // X cannot map to a digit
-    [InlineData("ÁBC1D23")] // non-ASCII letter
+    [InlineData("3BC1D23")]
+    [InlineData("7BC1D23")]
+    [InlineData("9BC1D23")]
+    [InlineData("ABCKD23")]
+    [InlineData("ABC1DX3")]
+    [InlineData("ÁBC1D23")]
     [InlineData("NOISE-999999")]
     public void Normalize_InvalidInputs_ReturnsInvalid(string raw)
     {
@@ -149,7 +148,6 @@ public sealed class MercosulPlateNormalizerTests
     {
         ReadOnlySpan<char> noise = "NOISE-999999".AsSpan();
 
-        // Warm up JIT
         _ = MercosulPlateNormalizer.Normalize(noise, 0.90);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
@@ -166,7 +164,6 @@ public sealed class MercosulPlateNormalizerTests
         ReadOnlySpan<char> input = "A8C-1D2O".AsSpan();
         Span<char> dest = stackalloc char[MercosulPlateNormalizer.PlateLength];
 
-        // Warm up JIT
         _ = MercosulPlateNormalizer.TryNormalize(input, dest, 0.95, out _, out _, out _);
 
         var before = GC.GetAllocatedBytesForCurrentThread();

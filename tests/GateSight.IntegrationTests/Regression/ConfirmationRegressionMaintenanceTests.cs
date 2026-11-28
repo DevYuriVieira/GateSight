@@ -45,14 +45,11 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         }
     }
 
-    // --- Confirmation Tests (verifying fixed defects stay resolved) ---
-
     [Fact]
     [Trait("TestType", "Confirmation")]
     [Trait("TestTechnique", "WhiteBox")]
     public void CONF01_EmptyFrozenPolicyCache_SupportsAlternateSpanLookupWithoutThrowing()
     {
-        // Confirms fix for empty FrozenDictionary comparer mismatch with GetAlternateLookup<ReadOnlySpan<char>>.
         var cache = new FrozenPolicyCache();
         Assert.False(cache.TryGetPolicy("ABC1D23".AsSpan(), out _));
 
@@ -65,7 +62,6 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
     [Trait("TestTechnique", "BlackBox")]
     public async Task CONF02_DeferredHostConfigurationBinding_HonorsRuntimeConfigurationOverrides()
     {
-        // Confirms fix for eager builder.Configuration reads ignoring WebApplicationFactory overrides.
         using var factory = CreateFactory(seedDemo: false, apiKey: "override-key", gateMode: "OpenVisitorAllowed");
         using var client = factory.CreateClient();
 
@@ -123,8 +119,6 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         Assert.Equal(new OutboxCounts(Pending: 1, Sent: 0, DeadLetter: 0), counts);
     }
 
-    // --- Regression Tests ---
-
     [Fact]
     [Trait("TestType", "Regression")]
     [Trait("TestTechnique", "BlackBox")]
@@ -161,7 +155,6 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
             new GatePassageRecord(p1, "GATE-REG", "ABC1D23", PlateFormat.Mercosul, VehicleType.EV, DecisionOutcome.Allow, 0.95, 3, false, default, now),
             new OutboxMessage(e1, sharedKey, "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, now, null, now, null));
 
-        // Second insert with distinct passageId but colliding outbox idempotency_key must roll back BOTH tables
         var p2 = Guid.CreateVersion7(now.AddSeconds(1));
         var e2 = Guid.CreateVersion7(now.AddSeconds(1));
         await Assert.ThrowsAsync<SqliteException>(() => store.RecordPassageAndOutboxAsync(
@@ -172,8 +165,6 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         var single = Assert.Single(passages);
         Assert.Equal(p1, single.PassageId);
     }
-
-    // --- Maintenance Tests (schema upgrades, idempotency, clean deployment, DLQ recovery) ---
 
     [Fact]
     [Trait("TestType", "Maintenance")]
@@ -190,7 +181,6 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
             new GatePassageRecord(passageId, "GATE-M1", "MNT1A23", PlateFormat.Mercosul, VehicleType.EV, DecisionOutcome.Allow, 0.96, 3, false, default, now),
             new OutboxMessage(Guid.CreateVersion7(now), $"GATE-M1:{passageId:D}", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, now, null, now, null));
 
-        // Re-running InitializeAsync (simulating binary upgrade / restart) preserves all tables cleanly
         await store.InitializeAsync();
         await store.InitializeAsync();
 

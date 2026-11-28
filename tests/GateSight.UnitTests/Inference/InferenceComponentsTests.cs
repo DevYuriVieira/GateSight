@@ -76,7 +76,6 @@ public sealed class InferenceComponentsTests
     public void CtcGreedyDecoder_CollapsesRepeatsAndRespectsBlankSeparation()
     {
         ReadOnlySpan<char> alphabet = "ABC".AsSpan();
-        // Class 0 = blank, 1 = A, 2 = B, 3 = C; sequence: A, A, blank, A, B, B, C => "AABC"
         int[] winners = [1, 1, 0, 1, 2, 2, 3];
         var logits = new float[winners.Length * 4];
 

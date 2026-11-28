@@ -44,7 +44,6 @@ public sealed class NonFunctionalQualityTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Warm-up iterations so Tier-1 JIT and SQLite page cache stabilize before SLA measurement
         for (var w = 0; w < 3; w++)
         {
             await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
@@ -139,7 +138,6 @@ public sealed class NonFunctionalQualityTests : IDisposable
         using var factory = CreateFactory(apiKey: "prod-edge-key-99");
         using var client = factory.CreateClient();
 
-        // All protected admin/sync endpoints must reject unauthenticated requests with RFC 9457 401
         HttpResponseMessage[] unauthorizedResponses =
         [
             await client.PutAsJsonAsync("/api/policies/NEW1A23", new { accessRule = "Authorized" }),
@@ -155,7 +153,6 @@ public sealed class NonFunctionalQualityTests : IDisposable
             Assert.Equal("application/problem+json", res.Content.Headers.ContentType?.MediaType);
         }
 
-        // SQL injection attempt in plate parameter is rejected safely with 400 and never alters plate_policies
         using var sqliReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/'; DROP TABLE plate_policies; --")
         {
             Content = JsonContent.Create(new { accessRule = "Authorized" })
@@ -181,7 +178,6 @@ public sealed class NonFunctionalQualityTests : IDisposable
         Assert.True(paths.TryGetProperty("/api/gate/simulate/vehicle", out _));
         Assert.True(paths.TryGetProperty("/api/policies/{plate}", out _));
 
-        // Generate a sample decision so Prometheus histograms/counters emit series
         await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-OBS",

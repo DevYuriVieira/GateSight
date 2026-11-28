@@ -23,13 +23,10 @@ public sealed class AntiPassbackGuardTests
         Assert.True(guard.IsInCooldown("GATE-N1", "ABC1D23", out var remaining));
         Assert.Equal(TimeSpan.FromSeconds(10), remaining);
 
-        // Different gate is NOT blocked
         Assert.False(guard.IsInCooldown("GATE-S2", "ABC1D23", out _));
 
-        // Different plate on same gate is NOT blocked
         Assert.False(guard.IsInCooldown("GATE-N1", "XYZ9K88", out _));
 
-        // Advance to exact expiration (15s total)
         time.Advance(TimeSpan.FromSeconds(10));
         Assert.False(guard.IsInCooldown("GATE-N1", "ABC1D23", out var afterExpiry));
         Assert.Equal(TimeSpan.Zero, afterExpiry);
@@ -59,7 +56,6 @@ public sealed class AntiPassbackGuardTests
         time.Advance(TimeSpan.FromSeconds(10));
         guard.Record("GATE-N1", "BBB2B22");
 
-        // At t=16s: AAA1A11 expired (at 15s), BBB2B22 still active (expires at 25s)
         time.Advance(TimeSpan.FromSeconds(6));
         var purged = guard.PurgeExpired();
 

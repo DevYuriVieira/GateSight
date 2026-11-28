@@ -61,7 +61,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/sync/outbox")).StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsync("/api/sync/drain", null)).StatusCode);
 
-        // Verify all zero-build visual console assets are served cleanly by Kestrel
         foreach (var asset in new[] { "/", "/styles.css", "/app.js", "/gate-canvas.js" })
         {
             var res = await client.GetAsync(asset);
@@ -90,7 +89,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
 
         var received = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
 
-        // Trigger vehicle simulation shortly after SSE connects
         var simTask = Task.Run(async () =>
         {
             await Task.Delay(80, cts.Token);
@@ -192,7 +190,7 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<EdgeReadinessState>();
-                services.AddSingleton(new EdgeReadinessState()); // Never marked ready when bootstrap replaced
+                services.AddSingleton(new EdgeReadinessState());
                 services.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
             });
         });
@@ -208,7 +206,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
     [Trait("TestTechnique", "WhiteBox")]
     public async Task EdgeApiServices_SseHubBarrierActuatorLocalSinkAndParkMeshErrorBranches_BehaveCorrectly()
     {
-        // SseEventStreamHub: zero-subscriber fast path, multi-subscriber fan-out, DropOldest on slow subscriber, Unsubscribe
         var hub = new SseEventStreamHub();
         hub.Publish("ignored", new { ok = true });
         Assert.Equal(0, hub.SubscriberCount);
@@ -230,7 +227,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
         hub.Unsubscribe(id2);
         Assert.Equal(0, hub.SubscriberCount);
 
-        // SimulatedBarrierActuator snapshot transitions
         var actuator = new SimulatedBarrierActuator();
         Assert.Equal(BarrierState.Closed, actuator.GetSnapshot().State);
         await actuator.ActuateAsync(new GateDecision(
@@ -240,7 +236,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
         Assert.Equal(BarrierState.Open, actuator.GetSnapshot().State);
         Assert.Equal("ABC1D23", actuator.GetSnapshot().LastPlate);
 
-        // LocalSinkTarget ring buffer cap (> 200 messages)
         var sink = new LocalSinkTarget();
         var sampleMsg = new OutboxMessage(Guid.NewGuid(), "K1", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow, null);
         for (var i = 0; i < 210; i++)
@@ -251,7 +246,6 @@ public sealed class SmokeContractAndApiEdgeTests : IDisposable
 
         Assert.Equal(210, sink.DeliveredCount);
 
-        // ParkMeshAllocationSyncTarget: invalid JSON, timeout, HttpRequestException, HTTP 429 & 408
         var validPayload = JsonSerializer.Serialize(new VehicleAdmittedEvent(
             Guid.NewGuid(), Guid.NewGuid(), "G1", "ABC1D23", "Mercosul", "EV", 0.95, "Allow", DateTimeOffset.UtcNow),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));

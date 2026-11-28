@@ -46,7 +46,6 @@ public sealed class SystemEndToEndTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Corrupt base64 -> RFC 9457 400
         var badBase64 = await client.PostAsJsonAsync("/api/gate/frames", new
         {
             gateId = "GATE-SYS",
@@ -55,7 +54,6 @@ public sealed class SystemEndToEndTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, badBase64.StatusCode);
         Assert.Equal("application/problem+json", badBase64.Content.Headers.ContentType?.MediaType);
 
-        // Dimension mismatch -> RFC 9457 400
         var badDims = await client.PostAsJsonAsync("/api/gate/frames", new
         {
             gateId = "GATE-SYS",
@@ -65,7 +63,6 @@ public sealed class SystemEndToEndTests : IDisposable
         });
         Assert.Equal(HttpStatusCode.BadRequest, badDims.StatusCode);
 
-        // Valid raw RGB24 frame with plateHint reaches consensus after 3 frames
         var rawRgb = Convert.ToBase64String(new byte[16 * 16 * 3]);
         JsonElement lastFrame = default;
         for (var i = 0; i < 3; i++)
@@ -93,7 +90,6 @@ public sealed class SystemEndToEndTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Cut network, run a 10-vehicle mixed burst, verify SQLite WAL persistence while offline
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = true })).StatusCode);
 
         var burstRes = await client.PostAsJsonAsync("/api/gate/simulate/burst", new
@@ -114,7 +110,6 @@ public sealed class SystemEndToEndTests : IDisposable
         Assert.True(pendingOffline >= 8);
         Assert.Equal(0, outboxOffline.GetProperty("sent").GetInt32());
 
-        // Reconnect and wait briefly for background OutboxSyncWorker to drain all events
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = false })).StatusCode);
 
         var drained = await PollUntilAsync(async () =>

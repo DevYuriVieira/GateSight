@@ -16,8 +16,8 @@ internal static class Rgb24PngEncoder
         Span<byte> ihdr = stackalloc byte[13];
         BinaryPrimitives.WriteInt32BigEndian(ihdr[0..4], width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr[4..8], height);
-        ihdr[8] = 8; // 8-bit depth
-        ihdr[9] = 2; // Truecolor RGB
+        ihdr[8] = 8;
+        ihdr[9] = 2;
         ihdr[10] = 0;
         ihdr[11] = 0;
         ihdr[12] = 0;
@@ -30,7 +30,7 @@ internal static class Rgb24PngEncoder
             {
                 var rowBytes = width * 3;
                 var scanline = new byte[rowBytes + 1];
-                scanline[0] = 0; // Filter type 0 (None)
+                scanline[0] = 0;
 
                 for (var y = 0; y < height; y++)
                 {

@@ -57,7 +57,6 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         var openApi = await client.GetAsync("/openapi/v1.json");
         Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
 
-        // Simulate vehicle with blurry frame + OCR confusion
         var simRes = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-N1",
@@ -74,7 +73,6 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.Equal("Allow", simJson.GetProperty("decision").GetString());
         Assert.True(simJson.GetProperty("barrierOpened").GetBoolean());
 
-        // Immediate repeat triggers anti-passback DebounceIgnored
         var repeatRes = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-N1",
@@ -86,7 +84,6 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.Equal("DebounceIgnored", repeatJson.GetProperty("decision").GetString());
         Assert.False(repeatJson.GetProperty("barrierOpened").GetBoolean());
 
-        // Policy CRUD + RFC 9457 validation
         var invalidPolicy = await client.PutAsJsonAsync("/api/policies/INVALID", new { accessRule = "Authorized" });
         Assert.Equal(HttpStatusCode.BadRequest, invalidPolicy.StatusCode);
         Assert.Equal("application/problem+json", invalidPolicy.Content.Headers.ContentType?.MediaType);
@@ -105,14 +102,12 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         var deleteMissing = await client.DeleteAsync("/api/policies/TST5K99");
         Assert.Equal(HttpStatusCode.NotFound, deleteMissing.StatusCode);
 
-        // Prometheus metrics endpoint exposes GateSight counters/histograms
         var metricsRes = await client.GetAsync("/metrics");
         Assert.Equal(HttpStatusCode.OK, metricsRes.StatusCode);
         var metricsBody = await metricsRes.Content.ReadAsStringAsync();
         Assert.Contains("gatesight_decisions_total", metricsBody);
         Assert.Contains("gatesight_pipeline_stage_duration_ms", metricsBody);
 
-        // Visual console index served at root
         var uiRes = await client.GetAsync("/");
         Assert.Equal(HttpStatusCode.OK, uiRes.StatusCode);
         var html = await uiRes.Content.ReadAsStringAsync();
@@ -125,7 +120,6 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Cut network
         var offlineRes = await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = true });
         Assert.Equal(HttpStatusCode.OK, offlineRes.StatusCode);
 
@@ -144,11 +138,9 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.True(outboxOffline.GetProperty("offlineSimulated").GetBoolean());
         Assert.True(outboxOffline.GetProperty("pending").GetInt32() >= 1);
 
-        // Reconnect triggers immediate drain
         var onlineRes = await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = false });
         Assert.Equal(HttpStatusCode.OK, onlineRes.StatusCode);
 
-        // Verify SSE endpoint streams initial sync.state + metrics.tick frames cleanly
         using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var sseRequest = new HttpRequestMessage(HttpMethod.Get, "/api/gate/stream");
         using var sseResponse = await client.SendAsync(sseRequest, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
@@ -232,7 +224,6 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
             DateTimeOffset.UtcNow,
             null);
 
-        // 201 Created -> Success
         var r1 = await target.SendAsync(msg);
         Assert.True(r1.IsSuccess);
         Assert.Equal("http://localhost:5150/api/parking/allocations", capturedRequests[0].Request.RequestUri?.ToString());
@@ -242,21 +233,17 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.Contains("\"vehicleSessionId\":\"GS-ABC1D23-019a2f3e\"", capturedRequests[0].Body);
         Assert.Contains("\"vehicleType\":\"EV\"", capturedRequests[0].Body);
 
-        // 409 Conflict (already processed idempotently) -> Success
         var r2 = await target.SendAsync(msg);
         Assert.True(r2.IsSuccess);
 
-        // 503 Service Unavailable -> Retryable failure
         var r3 = await target.SendAsync(msg);
         Assert.False(r3.IsSuccess);
         Assert.True(r3.IsRetryable);
 
-        // 400 Bad Request -> Non-retryable (DeadLetter)
         var r4 = await target.SendAsync(msg);
         Assert.False(r4.IsSuccess);
         Assert.False(r4.IsRetryable);
 
-        // VehicleDenied is skipped without calling ParkMesh
         var deniedMsg = msg with { EventType = "VehicleDenied" };
         var r5 = await target.SendAsync(deniedMsg);
         Assert.True(r5.IsSuccess);

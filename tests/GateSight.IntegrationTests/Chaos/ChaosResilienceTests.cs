@@ -56,7 +56,6 @@ public sealed class ChaosResilienceTests : IDisposable
         using var client = factory.CreateClient();
         const int totalVehicles = 20;
 
-        // Task 1: Flap network connectivity repeatedly while vehicles arrive
         var chaosFlapper = Task.Run(async () =>
         {
             for (var i = 0; i < 6; i++)
@@ -67,7 +66,6 @@ public sealed class ChaosResilienceTests : IDisposable
             }
         });
 
-        // Task 2: Mutate L1 policies concurrently via PUT /api/policies/{plate}
         var policyMutator = Task.Run(async () =>
         {
             for (var i = 0; i < 10; i++)
@@ -82,7 +80,6 @@ public sealed class ChaosResilienceTests : IDisposable
             }
         });
 
-        // Task 3: Drive 4 parallel gate lanes, each processing 5 sequential vehicles (20 total)
         var laneTasks = Enumerable.Range(0, 4).Select(async lane =>
         {
             var gateId = $"GATE-CH{lane}";
@@ -105,7 +102,6 @@ public sealed class ChaosResilienceTests : IDisposable
 
         await Task.WhenAll([chaosFlapper, policyMutator, .. laneTasks]);
 
-        // Stabilize network online and verify every single passage drains from SQLite WAL with zero dead-letters
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = false })).StatusCode);
 
         var deadline = DateTimeOffset.UtcNow.AddSeconds(6);

@@ -80,7 +80,6 @@ export class GateCanvasRenderer {
       }
     }
 
-    // Barrier arm overlay at bottom-left
     const pivotX = 56;
     const pivotY = h - 36;
     ctx.fillStyle = '#334155';

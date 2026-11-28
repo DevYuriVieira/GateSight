@@ -35,11 +35,9 @@ public sealed class FrozenPolicyCacheTests
         Assert.Equal(AccessRule.Authorized, found.AccessRule);
         Assert.Equal(VehicleType.EV, found.VehicleType);
 
-        // Span lookup hits the same entry
         Assert.True(cache.TryGetPolicy("ABC1D23".AsSpan(), out var foundSpan));
         Assert.Equal(found, foundSpan);
 
-        // ReplaceAll swaps the entire dictionary
         cache.ReplaceAll([
             new PlatePolicy("XYZ9K88", AccessRule.Vip, VehicleType.SUV),
             new PlatePolicy("BAD0X99", AccessRule.Blacklisted, VehicleType.Standard)
@@ -50,7 +48,6 @@ public sealed class FrozenPolicyCacheTests
         Assert.True(cache.TryGetPolicy("XYZ9K88", out var vip));
         Assert.Equal(AccessRule.Vip, vip.AccessRule);
 
-        // Remove returns true when present and false when absent
         Assert.True(cache.Remove("XYZ9K88"));
         Assert.False(cache.Remove("XYZ9K88"));
         Assert.Equal(1, cache.Count);

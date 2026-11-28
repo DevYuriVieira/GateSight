@@ -16,21 +16,17 @@ public sealed class MultiFrameConsensusAggregatorTests
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero));
         var aggregator = new MultiFrameConsensusAggregator(new ConsensusOptions(), time);
 
-        // Frame #1 (t=0ms): blurry misread ABC1D28
         var r1 = aggregator.Observe("GATE-N1", "ABC1D28", PlateFormat.Mercosul, 0.71);
         Assert.Equal(ConsensusStatus.Pending, r1.Status);
 
-        // Frame #2 (t=60ms): ABC1D23
         time.Advance(TimeSpan.FromMilliseconds(60));
         var r2 = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.91);
         Assert.Equal(ConsensusStatus.Pending, r2.Status);
 
-        // Frame #3 (t=120ms): corrected A8C1D23 -> ABC1D23
         time.Advance(TimeSpan.FromMilliseconds(60));
         var r3 = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.86);
         Assert.Equal(ConsensusStatus.Pending, r3.Status);
 
-        // Frame #4 (t=180ms): ABC1D23 reaches 3 votes and weighted score 2.71
         time.Advance(TimeSpan.FromMilliseconds(60));
         var r4 = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.94);
 
@@ -42,7 +38,6 @@ public sealed class MultiFrameConsensusAggregatorTests
         Assert.Equal(2.71, r4.WeightedScore, precision: 6);
         Assert.Equal(2.71 / 3.0, r4.ConsolidatedConfidence, precision: 6);
 
-        // Active window is cleared after consensus
         Assert.Empty(aggregator.GetActiveCandidates("GATE-N1"));
     }
 
@@ -80,7 +75,7 @@ public sealed class MultiFrameConsensusAggregatorTests
 
         time.Advance(TimeSpan.FromMilliseconds(40));
         var r3 = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.99);
-        Assert.Equal(ConsensusStatus.Pending, r3.Status); // Not consecutive, only 2 votes
+        Assert.Equal(ConsensusStatus.Pending, r3.Status);
     }
 
     [Fact]
@@ -94,7 +89,6 @@ public sealed class MultiFrameConsensusAggregatorTests
         time.Advance(TimeSpan.FromMilliseconds(100));
         _ = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.90);
 
-        // Advance past window duration for first frame (now t=500ms, cutoff=50ms -> frame at t=0ms expired)
         time.Advance(TimeSpan.FromMilliseconds(400));
         var result = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.90);
 
@@ -118,13 +112,10 @@ public sealed class MultiFrameConsensusAggregatorTests
         };
         var aggregator = new MultiFrameConsensusAggregator(options, time);
 
-        // Plate A: 2 high-confidence votes => weighted score 1.92 (does not meet MinVotesRequired=3 yet)
         Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-T2", "AAA1A11", PlateFormat.Mercosul, 0.96).Status);
         time.Advance(TimeSpan.FromMilliseconds(20));
         Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-T2", "AAA1A11", PlateFormat.Mercosul, 0.96).Status);
 
-        // Plate B: 3 low-confidence votes => weighted score 1.89 (meets MinVotes=3 & MinWeightedScore=1.85,
-        // but Plate A still leads with 1.92 > 1.89)
         time.Advance(TimeSpan.FromMilliseconds(20));
         aggregator.Observe("GATE-T2", "BBB2B22", PlateFormat.Mercosul, 0.63);
         time.Advance(TimeSpan.FromMilliseconds(20));
@@ -136,7 +127,6 @@ public sealed class MultiFrameConsensusAggregatorTests
         Assert.Equal(2, b3.Candidates.Count);
         Assert.Equal("AAA1A11", b3.Candidates[0].Plate);
 
-        // Next frame for Plate A breaks the deadlock cleanly -> A wins
         time.Advance(TimeSpan.FromMilliseconds(20));
         var a3 = aggregator.Observe("GATE-T2", "AAA1A11", PlateFormat.Mercosul, 0.90);
         Assert.Equal(ConsensusStatus.Reached, a3.Status);
@@ -166,13 +156,11 @@ public sealed class MultiFrameConsensusAggregatorTests
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero));
         var aggregator = new MultiFrameConsensusAggregator(new ConsensusOptions(), time);
 
-        // 3 votes * 0.70 = 2.10 < 2.40 -> still Pending
         Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.70).Status);
         Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.70).Status);
         var third = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.70);
         Assert.Equal(ConsensusStatus.Pending, third.Status);
 
-        // 4th vote * 0.70 = 2.80 >= 2.40 -> Reached
         var fourth = aggregator.Observe("GATE-N1", "ABC1D23", PlateFormat.Mercosul, 0.70);
         Assert.Equal(ConsensusStatus.Reached, fourth.Status);
         Assert.Equal(4, fourth.VotesCount);

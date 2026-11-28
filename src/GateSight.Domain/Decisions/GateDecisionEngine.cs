@@ -5,10 +5,6 @@ using GateSight.Domain.Policies;
 
 namespace GateSight.Domain.Decisions;
 
-/// <summary>
-/// Pure in-memory edge decision engine combining anti-passback protection and lock-free L1 policy lookup.
-/// Never performs network or disk I/O.
-/// </summary>
 public sealed class GateDecisionEngine
 {
     private readonly IPolicyLookup _policyLookup;
@@ -77,7 +73,6 @@ public sealed class GateDecisionEngine
         {
             var now = _timeProvider.GetUtcNow();
 
-            // 1. Anti-passback guard (same gate + plate within cooldown window)
             if (_antiPassbackGuard.IsInCooldown(gateId, normalizedPlate, out var remainingCooldown))
             {
                 return new GateDecision(
@@ -100,7 +95,6 @@ public sealed class GateDecisionEngine
 
             var passageId = Guid.CreateVersion7(now);
 
-            // 2. Lock-free L1 policy lookup
             if (_policyLookup.TryGetPolicy(normalizedPlate, out var policy))
             {
                 if (!policy.IsExpiredAt(now))
@@ -150,7 +144,6 @@ public sealed class GateDecisionEngine
                     };
                 }
 
-                // Policy exists but has expired
                 return EvaluateUnknownOrExpired(
                     passageId,
                     gateId,
@@ -164,7 +157,6 @@ public sealed class GateDecisionEngine
                     policy.OwnerLabel);
             }
 
-            // 3. Plate not found in L1 cache
             return EvaluateUnknownOrExpired(
                 passageId,
                 gateId,
