@@ -14,6 +14,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
     private readonly SqliteConnectionFactory _connectionFactory;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private SqliteConnection? _writerConnection;
+    private FileStream? _instanceLockStream;
 
     public SqliteEdgeStore(SqliteConnectionFactory connectionFactory)
     {
@@ -25,6 +26,27 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_connectionFactory.Options.EnforceSingleProcessLock && _instanceLockStream is null)
+            {
+                var lockPath = $"{_connectionFactory.DatabaseFullPath}.lock";
+                try
+                {
+                    _instanceLockStream = new FileStream(
+                        lockPath,
+                        FileMode.OpenOrCreate,
+                        FileAccess.ReadWrite,
+                        FileShare.None,
+                        bufferSize: 1,
+                        FileOptions.DeleteOnClose);
+                }
+                catch (IOException ex)
+                {
+                    throw new IOException(
+                        $"Another GateSight process already holds the exclusive lock on '{_connectionFactory.DatabaseFullPath}'.",
+                        ex);
+                }
+            }
+
             var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: true, cancellationToken).ConfigureAwait(false);
             await SchemaInitializer.InitializeAsync(conn, cancellationToken).ConfigureAwait(false);
         }
@@ -376,21 +398,67 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         int batchSize = 20,
         CancellationToken cancellationToken = default)
     {
-        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT event_id, idempotency_key, event_type, payload_json,
-                   status, attempt_count, max_attempts, next_attempt_utc,
-                   last_error, created_at_utc, sent_at_utc
-            FROM outbox_events
-            WHERE status = 'Pending' AND next_attempt_utc <= $now
-            ORDER BY next_attempt_utc ASC, created_at_utc ASC
-            LIMIT $batchSize;
-            """;
-        cmd.Parameters.AddWithValue("$now", FormatUtc(utcNow));
-        cmd.Parameters.AddWithValue("$batchSize", Math.Clamp(batchSize, 1, 200));
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        return await ReadOutboxMessagesAsync(cmd, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                IReadOnlyList<OutboxMessage> claimed;
+                await using (var selectCmd = conn.CreateCommand())
+                {
+                    selectCmd.Transaction = tx;
+                    selectCmd.CommandText = """
+                        SELECT event_id, idempotency_key, event_type, payload_json,
+                               status, attempt_count, max_attempts, next_attempt_utc,
+                               last_error, created_at_utc, sent_at_utc
+                        FROM outbox_events
+                        WHERE status = 'Pending' AND next_attempt_utc <= $now
+                        ORDER BY next_attempt_utc ASC, created_at_utc ASC
+                        LIMIT $batchSize;
+                        """;
+                    selectCmd.Parameters.AddWithValue("$now", FormatUtc(utcNow));
+                    selectCmd.Parameters.AddWithValue("$batchSize", Math.Clamp(batchSize, 1, 200));
+
+                    claimed = await ReadOutboxMessagesAsync(selectCmd, cancellationToken).ConfigureAwait(false);
+                }
+
+                var leaseSeconds = _connectionFactory.Options.OutboxClaimLeaseSeconds;
+                if (claimed.Count > 0 && leaseSeconds > 0)
+                {
+                    await using var leaseCmd = conn.CreateCommand();
+                    leaseCmd.Transaction = tx;
+                    leaseCmd.CommandText = """
+                        UPDATE outbox_events
+                        SET next_attempt_utc = $leaseUntil
+                        WHERE event_id = $eventId;
+                        """;
+                    var pLeaseUntil = leaseCmd.Parameters.Add("$leaseUntil", SqliteType.Text);
+                    pLeaseUntil.Value = FormatUtc(utcNow.AddSeconds(leaseSeconds));
+                    var pEventId = leaseCmd.Parameters.Add("$eventId", SqliteType.Text);
+
+                    for (var i = 0; i < claimed.Count; i++)
+                    {
+                        pEventId.Value = claimed[i].EventId.ToString("D");
+                        await leaseCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return claimed;
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     public async Task<IReadOnlyList<OutboxMessage>> GetRecentOutboxMessagesAsync(
@@ -631,6 +699,8 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         _writerConnection?.Dispose();
         _writerConnection = null;
         _connectionFactory.ClearPool();
+        _instanceLockStream?.Dispose();
+        _instanceLockStream = null;
         _writeLock.Dispose();
     }
 

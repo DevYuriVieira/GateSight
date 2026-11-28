@@ -6,14 +6,15 @@ public sealed class SqliteConnectionFactory
 {
     private readonly SqliteStorageOptions _options;
     private readonly string _connectionString;
+    private readonly string _databaseFullPath;
 
     public SqliteConnectionFactory(SqliteStorageOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         ArgumentException.ThrowIfNullOrWhiteSpace(_options.DatabasePath);
 
-        var fullPath = Path.GetFullPath(_options.DatabasePath);
-        var directory = Path.GetDirectoryName(fullPath);
+        _databaseFullPath = Path.GetFullPath(_options.DatabasePath);
+        var directory = Path.GetDirectoryName(_databaseFullPath);
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
@@ -21,7 +22,7 @@ public sealed class SqliteConnectionFactory
 
         var builder = new SqliteConnectionStringBuilder
         {
-            DataSource = fullPath,
+            DataSource = _databaseFullPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared,
             Pooling = true
@@ -29,6 +30,9 @@ public sealed class SqliteConnectionFactory
 
         _connectionString = builder.ToString();
     }
+
+    public SqliteStorageOptions Options => _options;
+    public string DatabaseFullPath => _databaseFullPath;
 
     public async Task<SqliteConnection> CreateOpenConnectionAsync(
         bool configureWalMode = false,
