@@ -19,17 +19,21 @@ public sealed class FrameConsumerWorker : BackgroundService
         _logger = logger;
     }
 
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _channel.Complete();
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var frame in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        using var _ = stoppingToken.Register(() => _channel.Complete());
+
+        await foreach (var frame in _channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
             try
             {
-                await _orchestrator.ProcessSingleFrameAsync(frame, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
+                await _orchestrator.ProcessSingleFrameAsync(frame, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

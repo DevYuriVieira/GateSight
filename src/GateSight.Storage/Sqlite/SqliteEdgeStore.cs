@@ -107,6 +107,78 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         }
     }
 
+    public async Task<int> BulkUpsertPoliciesAsync(
+        IReadOnlyList<PlatePolicy> policies,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(policies);
+        if (policies.Count == 0)
+        {
+            return 0;
+        }
+
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    INSERT INTO plate_policies (plate, access_rule, vehicle_type, owner_label, valid_until_utc, version, updated_at_utc)
+                    VALUES ($plate, $accessRule, $vehicleType, $ownerLabel, $validUntilUtc, $version, $updatedAtUtc)
+                    ON CONFLICT(plate) DO UPDATE SET
+                        access_rule     = excluded.access_rule,
+                        vehicle_type    = excluded.vehicle_type,
+                        owner_label     = excluded.owner_label,
+                        valid_until_utc = excluded.valid_until_utc,
+                        version         = plate_policies.version + 1,
+                        updated_at_utc  = excluded.updated_at_utc;
+                    """;
+
+                var pPlate = cmd.Parameters.Add("$plate", SqliteType.Text);
+                var pRule = cmd.Parameters.Add("$accessRule", SqliteType.Text);
+                var pType = cmd.Parameters.Add("$vehicleType", SqliteType.Text);
+                var pOwner = cmd.Parameters.Add("$ownerLabel", SqliteType.Text);
+                var pValid = cmd.Parameters.Add("$validUntilUtc", SqliteType.Text);
+                var pVer = cmd.Parameters.Add("$version", SqliteType.Integer);
+                var pUpd = cmd.Parameters.Add("$updatedAtUtc", SqliteType.Text);
+
+                var count = 0;
+                for (var i = 0; i < policies.Count; i++)
+                {
+                    var policy = policies[i];
+                    var updatedAt = policy.UpdatedAtUtc == default ? DateTimeOffset.UtcNow : policy.UpdatedAtUtc;
+                    pPlate.Value = policy.Plate.Trim().ToUpperInvariant();
+                    pRule.Value = policy.AccessRule.ToString();
+                    pType.Value = policy.VehicleType.ToString();
+                    pOwner.Value = (object?)policy.OwnerLabel ?? DBNull.Value;
+                    pValid.Value = policy.ValidUntilUtc.HasValue ? FormatUtc(policy.ValidUntilUtc.Value) : DBNull.Value;
+                    pVer.Value = Math.Max(1, policy.Version);
+                    pUpd.Value = FormatUtc(updatedAt);
+
+                    await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    count++;
+                }
+
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return count;
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<bool> DeletePolicyAsync(string normalizedPlate, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedPlate);
@@ -467,6 +539,40 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                 """;
             cmd.Parameters.AddWithValue("$now", FormatUtc(utcNow));
             return await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(
+        DateTimeOffset olderThanUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
+
+            int deleted;
+            await using (var deleteCmd = conn.CreateCommand())
+            {
+                deleteCmd.CommandText = """
+                    DELETE FROM outbox_events
+                    WHERE status = 'Sent' AND sent_at_utc IS NOT NULL AND sent_at_utc < $cutoff;
+                    """;
+                deleteCmd.Parameters.AddWithValue("$cutoff", FormatUtc(olderThanUtc));
+                deleted = await deleteCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using (var ckptCmd = conn.CreateCommand())
+            {
+                ckptCmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                await ckptCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return new RetentionCleanupResult(deleted, CheckpointExecuted: true);
         }
         finally
         {

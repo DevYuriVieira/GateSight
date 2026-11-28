@@ -15,6 +15,7 @@ using GateSight.Storage.Cache;
 using GateSight.Storage.Sqlite;
 using Microsoft.Extensions.FileProviders;
 using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -32,6 +33,14 @@ builder.Services.AddOpenTelemetry()
     {
         metrics.AddMeter(PipelineMetrics.MeterName);
         metrics.AddPrometheusExporter();
+    })
+    .WithTracing(tracing =>
+    {
+        tracing.AddSource(GateSightTelemetry.ActivitySourceName);
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
+        {
+            tracing.AddOtlpExporter();
+        }
     });
 
 builder.Services.AddSingleton(TimeProvider.System);
@@ -50,6 +59,8 @@ builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<IConfiguration>().GetSection("Security").Get<SecurityOptions>() ?? new SecurityOptions());
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<IConfiguration>().GetSection("Sync:ParkMesh").Get<ParkMeshSyncOptions>() ?? new ParkMeshSyncOptions());
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Retention").Get<RetentionOptions>() ?? new RetentionOptions());
 builder.Services.AddSingleton<EdgeReadinessState>();
 
 builder.Services.AddSingleton<SqliteConnectionFactory>();
@@ -147,6 +158,7 @@ builder.Services.AddSingleton<GateOrchestratorService>();
 builder.Services.AddHostedService<EdgeBootstrapHostedService>();
 builder.Services.AddHostedService<FrameConsumerWorker>();
 builder.Services.AddHostedService<OutboxSyncWorker>();
+builder.Services.AddHostedService<EdgeRetentionWorker>();
 
 var app = builder.Build();
 

@@ -63,6 +63,10 @@ public sealed class GateProcessingPipeline
     {
         ArgumentNullException.ThrowIfNull(frame);
 
+        using var activity = GateSightTelemetry.ActivitySource.StartActivity("gate.process_frame");
+        activity?.SetTag("gate.id", frame.GateId);
+        activity?.SetTag("anpr.provider", _anprEngine.ProviderName);
+
         var inference = await _anprEngine.ProcessFrameAsync(frame, cancellationToken).ConfigureAwait(false);
 
         var decisionStart = Stopwatch.GetTimestamp();
@@ -143,6 +147,18 @@ public sealed class GateProcessingPipeline
             inference.OcrMs,
             consensusAndDecisionMs,
             sqliteCommitMs);
+
+        if (activity is not null)
+        {
+            activity.SetTag("consensus.status", consensus.Status.ToString());
+            activity.SetTag("offline.mode", offlineMode);
+            activity.SetTag("pipeline.total_ms", Math.Round(finalTimings.TotalMs, 3));
+            if (decision is not null)
+            {
+                activity.SetTag("decision.outcome", decision.Outcome.ToString());
+                activity.SetTag("decision.plate", decision.Plate);
+            }
+        }
 
         return new FrameProcessingOutcome(
             frame.GateId,
