@@ -44,14 +44,17 @@ public sealed class NonFunctionalQualityTests : IDisposable
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
-        // Warm-up call
-        await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
+        // Warm-up iterations so Tier-1 JIT and SQLite page cache stabilize before SLA measurement
+        for (var w = 0; w < 3; w++)
         {
-            gateId = "GATE-WARM",
-            plate = "ABC1D23",
-            frameCount = 3,
-            includeImageDataUrl = false
-        });
+            await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
+            {
+                gateId = $"GATE-WARM-{w}",
+                plate = $"WRM{w}A1{w}",
+                frameCount = 3,
+                includeImageDataUrl = false
+            });
+        }
 
         var latencies = new List<double>(25);
         for (var i = 0; i < 25; i++)
