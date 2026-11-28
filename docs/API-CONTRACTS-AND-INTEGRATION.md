@@ -21,6 +21,7 @@ All error responses return `application/problem+json` (RFC 9457) including a `tr
 | Method | Route | Description | Responses |
 | :---: | :--- | :--- | :---: |
 | `GET` | `/api/policies` | Lists active policies from the lock-free `FrozenPolicyCache` snapshot. | `200` |
+| `POST` | `/api/policies/bulk` | Validates and upserts up to 5,000 policies in a single SQLite WAL transaction, followed by one atomic L1 snapshot swap. | `200` / `400` / `401` |
 | `PUT` | `/api/policies/{plate}` | Validates and upserts a policy in SQLite WAL and atomically swaps the L1 snapshot. | `200` / `400` / `401` |
 | `DELETE` | `/api/policies/{plate}` | Deletes a policy from SQLite WAL and atomically swaps the L1 snapshot. | `204` / `401` / `404` |
 
@@ -91,6 +92,7 @@ By default GateSight runs standalone with `"Sync:Target": "LocalSink"`. To forwa
 
 Served directly by `GateSight.Edge.Api` at `http://localhost:5250/` (`index.html`, `styles.css`, `gate-canvas.js`, `app.js`):
 1. **Camera Feed & Barrier Actuator:** Live rendered plate frame, bounding box overlay, raw vs. normalized OCR readout, and animated barrier arm (`CLOSED`, `OPEN`, `DENIED`).
-2. **Multi-Frame Consensus & Controls:** Live candidate score bars plus one-click buttons for Authorized, Blacklisted, Blur + OCR Confusion, Anti-Passback (`2×`), 10-Vehicle Burst, Custom Plate, and Network Outage Toggle.
+2. **Multi-Frame Consensus & Controls:** Live candidate score bars plus one-click buttons for Authorized, Blacklisted, Blur + OCR Confusion, Anti-Passback (`2×`), 10-Vehicle Burst, Async Channel (`202`), Custom Plate, and Network Outage Toggle.
 3. **Sub-50ms Latency Budget:** Stacked horizontal stage bar (`Preprocess`, `Detect`, `OCR`, `Decision`, `SQLite WAL`) against a 50 ms ceiling plus live P50/P95/P99 and OCR corrections KPIs.
 4. **Offline-First SQLite WAL & Audit Table:** Live `Pending / Sent / DLQ` outbox counters and real-time passage history.
+5. **L1 Policy Manager:** Live policy table (`Snapshot v#`) with inline `PUT /api/policies/{plate}` creation/updates and `DELETE /api/policies/{plate}` removal.

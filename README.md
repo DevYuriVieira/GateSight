@@ -1,5 +1,7 @@
 # GateSight
 
+[![CI](https://github.com/DevYuriVieira/GateSight/actions/workflows/ci.yml/badge.svg)](https://github.com/DevYuriVieira/GateSight/actions/workflows/ci.yml)
+
 Offline-first edge ANPR/LPR gate control engine built with **.NET 10 (C# 14)** for deterministic **sub-50ms** barrier decisions and a **low-GC** hot path.
 
 ---
@@ -39,7 +41,8 @@ flowchart LR
 - **Multi-Frame Consensus & Anti-Passback:** Sliding temporal window (`450 ms`) with confidence-weighted voting, tie protection, high-confidence consecutive fast-track (`>= 0.97`), and per-`(GateId, Plate)` cooldown (`15 s`) to prevent duplicate barrier actuations.
 - **Lock-Free L1 Policy Cache:** Active authorization rules (`Authorized`, `Vip`, `Blacklisted`) are held in a `FrozenDictionary<string, PlatePolicy>` read via `Volatile.Read` (including zero-allocation `ReadOnlySpan<char>` lookups) and swapped atomically via `Interlocked.Exchange`.
 - **Embedded ONNX Runtime + Deterministic Synthetic Mode:** Supports pooled, pre-warmed `InferenceSession` pipelines (detector + CTC OCR) for local `.onnx` models, plus a zero-dependency synthetic plate renderer and deterministic ANPR engine that exercise the exact same preprocessing, NMS, consensus, decision, and persistence pipeline out of the box.
-- **Durable Offline-First Persistence (`SQLite WAL`):** Commits `gate_passages` and `outbox_events` inside a single SQLite `WAL` transaction (`synchronous=NORMAL`, `busy_timeout=3000`). `OutboxSyncWorker` drains events asynchronously with deterministic `Idempotency-Key`, exponential backoff with jitter, dead-letter handling, and immediate drain on reconnect.
+- **Durable Offline-First Persistence (`SQLite WAL`):** Commits `gate_passages` and `outbox_events` inside a single SQLite `WAL` transaction (`synchronous=NORMAL`, `busy_timeout=3000`). `OutboxSyncWorker` drains events asynchronously with deterministic `Idempotency-Key`, exponential backoff with jitter, dead-letter handling, and immediate drain on reconnect, while `EdgeRetentionWorker` periodically purges aged `Sent` events and runs `PRAGMA wal_checkpoint(TRUNCATE)`.
+- **Observability & Bulk Policy Operations:** Exposes `System.Diagnostics.Metrics` + Prometheus `/metrics`, `ActivitySource` distributed tracing (optional OTLP export via `OTEL_EXPORTER_OTLP_ENDPOINT`), pre-provisioned Grafana dashboards, and transactional `POST /api/policies/bulk` updates.
 - **Optional `ParkMesh` Integration:** Operates fully standalone by default and can forward `VehicleAdmitted` outbox events to `POST /api/parking/allocations` on `ParkMesh` via configuration.
 
 ---
@@ -57,15 +60,15 @@ GateSight.sln
 ├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
 ├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # 135 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
-    ├── GateSight.IntegrationTests/  # 34 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
+    ├── GateSight.UnitTests/         # 136 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
+    ├── GateSight.IntegrationTests/  # 37 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
     ├── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
     └── k6/                          # k6 smoke, load, 40-VU spike, and offline-WAL chaos scripts
 ```
 
 ---
 
-## Verified Hot-Path Benchmarks (Phase 1 Baseline)
+## Verified Hot-Path & Stage Benchmarks
 
 Measured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on **.NET 10.0.11 (X64 RyuJIT AVX2)** with **10,000 policies** loaded in `FrozenPolicyCache`. Full report in [docs/BENCHMARKS-PHASE1.md](docs/BENCHMARKS-PHASE1.md).
 
@@ -80,6 +83,10 @@ Measured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on **.NET 10.0.1
 | `Hot Path: Span Normalize + L1 Policy Lookup (10k policies)` | 22.05 ns | 0 B |
 | `GateDecisionEngine: Evaluate authorized plate` | 123.75 ns | 128 B |
 | `Consensus: 3-frame weighted quorum cycle` | 320.20 ns | 384 B |
+| `Preprocess: 320x180 RGB24 -> 320x320 NCHW (ArrayPool)` | 137.22 µs | 0 B |
+| `Postprocess: Span NonMaxSuppression in-place (10 boxes)` | 53.92 ns | 0 B |
+| `OCR Postprocess: CtcGreedyDecoder (24x37 logits)` | 1.35 µs | 40 B |
+| `Storage: SQLite WAL atomic passage + outbox commit` | 120.94 µs | 9,179 B |
 
 ---
 
@@ -144,7 +151,7 @@ docker compose up --build
 Optional profiles:
 
 ```bash
-docker compose --profile observability up --build   # Edge API + Prometheus (:9090)
+docker compose --profile observability up --build   # Edge API (:5250) + Prometheus (:9090) + Grafana (:3000)
 docker compose --profile loadtest up --build        # Edge API + k6 load suite
 ```
 

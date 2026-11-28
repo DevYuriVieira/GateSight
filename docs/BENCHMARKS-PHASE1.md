@@ -1,4 +1,4 @@
-# GateSight — Phase 1 BenchmarkDotNet Baseline Report
+# GateSight — BenchmarkDotNet Baseline Report (Hot Path & Pipeline Stages)
 
 Empirical latency and managed allocation measurements captured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on `tests/GateSight.Benchmarks`.
 
@@ -19,7 +19,7 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 
 ---
 
-## Results (`HotPathBenchmarks`)
+## Phase 1 Results (`HotPathBenchmarks`)
 
 | Benchmark | Mean | Error | StdDev | Gen0 | Allocated |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -38,9 +38,23 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 
 ---
 
+## Phase 2 Results (`PipelineStageBenchmarks`)
+
+| Benchmark | Mean | Error | StdDev | Gen0 | Allocated |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `Preprocess: 320x180 RGB24 -> 320x320 NCHW (ArrayPool, 0 B)` | **137.221 µs** | 26.146 µs | 1.433 µs | — | **0 B** |
+| `Postprocess: Span NonMaxSuppression in-place (10 boxes, 0 B)` | **53.92 ns** | 9.860 ns | 0.540 ns | — | **0 B** |
+| `OCR Postprocess: CtcGreedyDecoder (24x37 logits)` | **1.345 µs** | 0.178 µs | 0.010 µs | 0.0057 | **40 B** |
+| `Storage: SQLite WAL atomic passage + outbox commit` | **120.943 µs** | 16.706 µs | 0.916 µs | 1.3428 | **9,179 B** |
+
+---
+
 ## Budget Verification
 
 - **Invalid / noisy plates:** **0 B** allocated in **3.1–8.3 ns** (target: `0 B`).
 - **Span normalization + OCR correction + L1 lookup (10k policies):** **22.05 ns** with **0 B** allocated (target: sub-microsecond, `0 B`).
-- **Valid `Normalize` returning managed `string`:** **15.9–23.5 ns**, **40 B** (sole 7-char `string`; target: `< 64 B`).
+- **RGB24-to-NCHW tensor preprocessing (`320x180 → 320x320`):** **0.137 ms** with **0 B** heap allocated via `ArrayPool<float>` (budget: `< 4 ms`).
+- **In-place Span NMS (10 detections):** **53.92 ns** with **0 B** allocated.
+- **CTC greedy decode (`24×37` logits):** **1.35 µs**, **40 B** (sole decoded plate `string`).
+- **Disk-backed SQLite WAL atomic `passage + outbox` commit:** **0.121 ms** (budget: `< 4 ms`).
 - **Combined 3-frame consensus + decision engine:** **~444 ns (~0.00044 ms)** vs. `< 0.3 ms` combined stage budget.

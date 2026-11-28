@@ -6,9 +6,9 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 ## 1. Execution Summary (Verified Baseline)
 
-- **Total automated .NET tests:** **169 / 169 passing** (`0` skipped, `0` failed)
-  - `GateSight.UnitTests`: **135** tests
-  - `GateSight.IntegrationTests`: **34** tests
+- **Total automated .NET tests:** **173 / 173 passing** (`0` skipped, `0` failed)
+  - `GateSight.UnitTests`: **136** tests
+  - `GateSight.IntegrationTests`: **37** tests
 - **Code coverage (`coverlet.collector`, XPlat Cobertura):**
   - `GateSight.Storage`: **98.0% line / 91.2% branch**
   - `GateSight.Domain`: **94.0% line / 92.6% branch**
@@ -22,8 +22,8 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Level | Filter Command | Count | Suites & Scope |
 | :--- | :--- | ---: | :--- |
-| **Component / Unit** | `dotnet test --filter "TestLevel=Unit"` | 133 | `MercosulPlateNormalizerTests`, `MultiFrameConsensusAggregatorTests`, `AntiPassbackGuardTests`, `FrozenPolicyCacheTests`, `GateDecisionEngineTests`, `InferenceComponentsTests`, `SyncRetryPolicyAndChannelTests`, `BlackBoxDesignTechniqueTests`, `WhiteBoxBranchAndPathTests`, `ApplicationAndDomainEdgeTests`, `EdgeApiServices` |
-| **Integration** | `dotnet test --filter "TestLevel=Integration"` | 20 | `OnnxRuntimeInferenceTests` (real `OnnxSessionPool` + `OnnxAnprEngine` + `OnnxWarmupHostedService`), `EdgePipelineAndOfflineSyncTests` (SQLite WAL + restart + HTTP 503), `EdgeApiAndParkMeshTests`, `ConfirmationRegressionMaintenanceTests`, `SmokeContractAndApiEdgeTests` |
+| **Component / Unit** | `dotnet test --filter "TestLevel=Unit"` | 134 | `MercosulPlateNormalizerTests`, `MultiFrameConsensusAggregatorTests`, `AntiPassbackGuardTests`, `FrozenPolicyCacheTests`, `GateDecisionEngineTests`, `InferenceComponentsTests`, `SyncRetryPolicyAndChannelTests`, `BlackBoxDesignTechniqueTests`, `WhiteBoxBranchAndPathTests`, `ApplicationAndDomainEdgeTests`, `EdgeApiServices` |
+| **Integration** | `dotnet test --filter "TestLevel=Integration"` | 23 | `OnnxRuntimeInferenceTests` (real `OnnxSessionPool` + `OnnxAnprEngine` + `OnnxWarmupHostedService`), `EdgePipelineAndOfflineSyncTests` (SQLite WAL + restart + HTTP 503), `EdgeApiAndParkMeshTests` (including `POST /api/policies/bulk`), `ConfirmationRegressionMaintenanceTests`, `SmokeContractAndApiEdgeTests`, `FrameConsumerWorker` graceful shutdown |
 | **System** | `dotnet test --filter "TestLevel=System"` | 11 | `SystemEndToEndTests`, `NonFunctionalQualityTests`, `ChaosResilienceTests`, `SMOKE01` |
 | **Acceptance (UAT)** | `dotnet test --filter "TestLevel=Acceptance"` | 5 | `AcceptanceScenarioTests` (`UAT01`–`UAT05`) |
 
@@ -33,13 +33,13 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Type | Filter Command | Count | What Is Verified |
 | :--- | :--- | ---: | :--- |
-| **Functional** | `dotnet test --filter "TestType=Functional"` | 153 | Mercosul/Legacy normalization, OCR positional correction, multi-frame consensus, anti-passback, L1 policies, real ONNX Runtime & synthetic inference, WAL outbox persistence, Minimal APIs, SSE, `PipelineMetrics`, and `ParkMesh` error/retry handling. |
+| **Functional** | `dotnet test --filter "TestType=Functional"` | 156 | Mercosul/Legacy normalization, OCR positional correction, multi-frame consensus, anti-passback, L1 policies (single & bulk), real ONNX Runtime & synthetic inference, WAL outbox persistence, Minimal APIs, SSE, `PipelineMetrics`, `GateSightTelemetry`, and `ParkMesh` error/retry handling. |
 | **Non-Functional** | `dotnet test --filter "TestType=NonFunctional"` | 6 | **Performance SLA** (P95 `< 50 ms`), **Concurrency & Load** (zero 5xx / zero `SQLITE_BUSY`), **Memory / Backpressure** (1,000-frame channel flood), **Security** (RFC 9457 `401` + SQL injection hardening), **Observability** (OpenAPI + Prometheus), and **Chaos Resilience** (`CHAOS01`: network flapping under 4-lane concurrent traffic + L1 policy swaps with zero loss). |
 | **Smoke** | `dotnet test --filter "TestType=Smoke"` | 1 | `SMOKE01`: liveness, readiness (`WAL`), core endpoints, Prometheus, OpenAPI, and zero-build `web/` static assets. |
 | **Contract** | `dotnet test --filter "TestType=Contract"` | 2 | `CONTRACT01` (exact JSON schema of all 5 live SSE events), `CONTRACT02` (RFC 9457 `ProblemDetails` + `traceId` across all validation error branches). |
 | **Confirmation** | `dotnet test --filter "TestType=Confirmation"` | 3 | `CONF01` (empty `FrozenPolicyCache` `ReadOnlySpan<char>` lookup), `CONF02` (deferred `IConfiguration` host override binding), `CONF03` (simulated outage never exhausts `max_attempts`). |
 | **Regression** | `dotnet test --filter "TestType=Regression"` | 2 | `REG01` (position-4 Mercosul vs Legacy immutability), `REG02` (SQLite atomic transaction rollback on `idempotency_key` collision). |
-| **Maintenance** | `dotnet test --filter "TestType=Maintenance"` | 2 | `MAINT01` (idempotent repeated schema initialization), `MAINT02` (dead-letter replay recovery via `/api/sync/dead-letter/replay`). |
+| **Maintenance** | `dotnet test --filter "TestType=Maintenance"` | 3 | `MAINT01` (idempotent repeated schema initialization), `MAINT02` (dead-letter replay recovery via `/api/sync/dead-letter/replay`), `MAINT03` (WAL retention purging old `Sent` rows + `PRAGMA wal_checkpoint(TRUNCATE)`). |
 
 ---
 
@@ -47,8 +47,8 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Technique | Filter Command | Count | Applied Methods |
 | :--- | :--- | ---: | :--- |
-| **Black-Box** | `dotnet test --filter "TestTechnique=BlackBox"` | 133 | **Equivalence Partitioning**, **Boundary Value Analysis**, **Decision Table** (9-row matrix), **State Transition**, plus System/UAT/Smoke/Contract/Non-Functional/Chaos HTTP suites. |
-| **White-Box** | `dotnet test --filter "TestTechnique=WhiteBox"` | 36 | Real ONNX Runtime session pooling/warmup/NMS/CTC branches, `PipelineMetrics` ring-buffer wrap-around, `OutboxSyncService` exception/dead-letter branches, `SseEventStreamHub` backpressure, `ParkMesh` timeout/429/408/invalid-JSON branches, `AntiPassbackGuard` 64-write auto-purge, and SQLite transaction rollback paths. |
+| **Black-Box** | `dotnet test --filter "TestTechnique=BlackBox"` | 134 | **Equivalence Partitioning**, **Boundary Value Analysis**, **Decision Table** (9-row matrix), **State Transition**, plus System/UAT/Smoke/Contract/Non-Functional/Chaos HTTP suites. |
+| **White-Box** | `dotnet test --filter "TestTechnique=WhiteBox"` | 39 | Real ONNX Runtime session pooling/warmup/NMS/CTC branches, `PipelineMetrics` ring-buffer wrap-around, `GateSightTelemetry` spans, `OutboxSyncService` exception/dead-letter branches, `SseEventStreamHub` backpressure, `ParkMesh` timeout/429/408/invalid-JSON branches, `AntiPassbackGuard` 64-write auto-purge, `FrameConsumerWorker` graceful shutdown, WAL retention checkpoint, and SQLite transaction rollback paths. |
 
 ---
 
