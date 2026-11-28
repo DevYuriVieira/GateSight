@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using GateSight.Application.Abstractions;
 using GateSight.Application.Pipeline;
@@ -37,6 +38,7 @@ public static class GateEndpoints
 {
     private const int MaxFrameDimension = 4096;
     private const int MaxGateIdLength = 64;
+    private const int MaxBase64PayloadLength = ((MaxFrameDimension * MaxFrameDimension * 3) + 2) / 3 * 4 + 64;
 
     public static IEndpointRouteBuilder MapGateEndpoints(this IEndpointRouteBuilder app)
     {
@@ -46,9 +48,9 @@ public static class GateEndpoints
         group.MapPost("/frames/async", HandleEnqueueFrameAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
         group.MapPost("/simulate/vehicle", HandleSimulateVehicleAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
         group.MapPost("/simulate/burst", HandleSimulateBurstAsync).AddEndpointFilter<ApiKeyEndpointFilter>();
-        group.MapGet("/state", HandleGetStateAsync);
-        group.MapGet("/passages", HandleGetPassagesAsync);
-        group.MapGet("/stream", HandleSseStreamAsync);
+        group.MapGet("/state", HandleGetStateAsync).AddEndpointFilter<ReadApiKeyEndpointFilter>();
+        group.MapGet("/passages", HandleGetPassagesAsync).AddEndpointFilter<ReadApiKeyEndpointFilter>();
+        group.MapGet("/stream", HandleSseStreamAsync).AddEndpointFilter<ReadApiKeyEndpointFilter>();
 
         return app;
     }
@@ -71,8 +73,15 @@ public static class GateEndpoints
             return Problem400(httpContext, frameError!);
         }
 
-        var outcome = await orchestrator.ProcessSingleFrameAsync(frame!, cancellationToken).ConfigureAwait(false);
-        return Results.Ok(MapFrameResponse(outcome));
+        try
+        {
+            var outcome = await orchestrator.ProcessSingleFrameAsync(frame!, cancellationToken).ConfigureAwait(false);
+            return Results.Ok(MapFrameResponse(outcome));
+        }
+        finally
+        {
+            frame!.ReleaseBuffer();
+        }
     }
 
     private static IResult HandleEnqueueFrameAsync(
@@ -92,7 +101,17 @@ public static class GateEndpoints
             return Problem400(httpContext, frameError!);
         }
 
-        channel.TryEnqueue(frame!);
+        if (!channel.TryEnqueue(frame!))
+        {
+            frame!.ReleaseBuffer();
+            return Results.Problem(
+                title: "Ingestion Shutting Down",
+                detail: "Frame ingestion channel is no longer accepting frames.",
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                type: "https://gatesight.edge/errors/channel-closed",
+                extensions: new Dictionary<string, object?> { ["traceId"] = httpContext.TraceIdentifier });
+        }
+
         return Results.Accepted(value: new
         {
             status = "queued",
@@ -114,17 +133,6 @@ public static class GateEndpoints
 
         if (!string.IsNullOrWhiteSpace(request.Rgb24Base64))
         {
-            byte[] pixels;
-            try
-            {
-                pixels = Convert.FromBase64String(request.Rgb24Base64);
-            }
-            catch (FormatException)
-            {
-                error = "Invalid base64 payload in rgb24Base64.";
-                return false;
-            }
-
             var width = request.Width ?? SyntheticPlateFrameGenerator.DefaultWidth;
             var height = request.Height ?? SyntheticPlateFrameGenerator.DefaultHeight;
             if (width <= 0 || height <= 0 || width > MaxFrameDimension || height > MaxFrameDimension)
@@ -133,22 +141,40 @@ public static class GateEndpoints
                 return false;
             }
 
-            var requiredBytes = (long)width * height * 3L;
-            if (pixels.Length < requiredBytes)
+            if (request.Rgb24Base64.Length > MaxBase64PayloadLength)
             {
+                error = "Base64 frame payload exceeds maximum allowed size.";
+                return false;
+            }
+
+            var requiredBytes = (long)width * height * 3L;
+            var maxDecodedLength = (int)Math.Max(requiredBytes, (((long)request.Rgb24Base64.Length + 3L) / 4L) * 3L);
+            var rented = ArrayPool<byte>.Shared.Rent(maxDecodedLength);
+
+            if (!Convert.TryFromBase64Chars(request.Rgb24Base64.AsSpan(), rented, out var bytesWritten))
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+                error = "Invalid base64 payload in rgb24Base64.";
+                return false;
+            }
+
+            if (bytesWritten < requiredBytes)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
                 error = $"RGB24 buffer size mismatch for dimensions {width}x{height}.";
                 return false;
             }
 
             frame = new FrameEnvelope(
                 gateId,
-                pixels,
+                rented,
                 width,
                 height,
                 timeProvider.GetUtcNow(),
                 SyntheticHintPlate: request.PlateHint,
                 InjectBlur: request.InjectBlur,
-                InjectOcrConfusion: request.InjectOcrConfusion);
+                InjectOcrConfusion: request.InjectOcrConfusion,
+                IsPooledBuffer: true);
             return true;
         }
 
@@ -160,7 +186,8 @@ public static class GateEndpoints
                 timeProvider.GetUtcNow(),
                 injectBlur: request.InjectBlur,
                 injectOcrConfusion: request.InjectOcrConfusion,
-                includeImageDataUrl: request.IncludeImageDataUrl);
+                includeImageDataUrl: request.IncludeImageDataUrl,
+                rentFromPool: true);
             return true;
         }
 

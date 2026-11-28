@@ -19,6 +19,15 @@ public sealed record BulkPolicyItem(
 
 public sealed record BulkUpsertPoliciesRequest(IReadOnlyList<BulkPolicyItem> Items);
 
+public sealed class PolicySyncGate : IDisposable
+{
+    private readonly SemaphoreSlim _mutex = new(1, 1);
+
+    public Task WaitAsync(CancellationToken cancellationToken) => _mutex.WaitAsync(cancellationToken);
+    public void Release() => _mutex.Release();
+    public void Dispose() => _mutex.Dispose();
+}
+
 public static class PolicyEndpoints
 {
     private const int MaxBulkBatchSize = 5000;
@@ -49,12 +58,13 @@ public static class PolicyEndpoints
                 count = policyCache.Count,
                 items
             });
-        });
+        }).AddEndpointFilter<ReadApiKeyEndpointFilter>();
 
         group.MapPost("/bulk", async (
             BulkUpsertPoliciesRequest request,
             IEdgeStorage storage,
             IPolicyCache policyCache,
+            PolicySyncGate syncGate,
             TimeProvider timeProvider,
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
@@ -132,9 +142,18 @@ public static class PolicyEndpoints
                     UpdatedAtUtc: now));
             }
 
-            var upsertedCount = await storage.BulkUpsertPoliciesAsync(validated, cancellationToken).ConfigureAwait(false);
-            var allPolicies = await storage.LoadPoliciesAsync(cancellationToken).ConfigureAwait(false);
-            policyCache.ReplaceAll(allPolicies);
+            int upsertedCount;
+            await syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                upsertedCount = await storage.BulkUpsertPoliciesAsync(validated, cancellationToken).ConfigureAwait(false);
+                var allPolicies = await storage.LoadPoliciesAsync(cancellationToken).ConfigureAwait(false);
+                policyCache.ReplaceAll(allPolicies);
+            }
+            finally
+            {
+                syncGate.Release();
+            }
 
             return Results.Ok(new
             {
@@ -149,6 +168,7 @@ public static class PolicyEndpoints
             UpsertPolicyRequest request,
             IEdgeStorage storage,
             IPolicyCache policyCache,
+            PolicySyncGate syncGate,
             TimeProvider timeProvider,
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
@@ -205,8 +225,17 @@ public static class PolicyEndpoints
                 Version: 1,
                 UpdatedAtUtc: timeProvider.GetUtcNow());
 
-            var persisted = await storage.UpsertPolicyAsync(policy, cancellationToken).ConfigureAwait(false);
-            policyCache.Upsert(persisted);
+            PlatePolicy persisted;
+            await syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                persisted = await storage.UpsertPolicyAsync(policy, cancellationToken).ConfigureAwait(false);
+                policyCache.Upsert(persisted);
+            }
+            finally
+            {
+                syncGate.Release();
+            }
 
             return Results.Ok(new
             {
@@ -224,6 +253,7 @@ public static class PolicyEndpoints
             string plate,
             IEdgeStorage storage,
             IPolicyCache policyCache,
+            PolicySyncGate syncGate,
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
         {
@@ -232,8 +262,18 @@ public static class PolicyEndpoints
                 ? normalized.NormalizedPlate
                 : plate.Trim().ToUpperInvariant().Replace("-", string.Empty);
 
-            var deleted = await storage.DeletePolicyAsync(key, cancellationToken).ConfigureAwait(false);
-            var removedCache = policyCache.Remove(key);
+            bool deleted;
+            bool removedCache;
+            await syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                deleted = await storage.DeletePolicyAsync(key, cancellationToken).ConfigureAwait(false);
+                removedCache = policyCache.Remove(key);
+            }
+            finally
+            {
+                syncGate.Release();
+            }
 
             if (!deleted && !removedCache)
             {

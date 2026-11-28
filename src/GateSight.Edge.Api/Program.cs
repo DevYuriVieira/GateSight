@@ -70,6 +70,7 @@ builder.Services.AddSingleton<IEdgeStorage>(sp => sp.GetRequiredService<SqliteEd
 builder.Services.AddSingleton<FrozenPolicyCache>();
 builder.Services.AddSingleton<IPolicyCache>(sp => sp.GetRequiredService<FrozenPolicyCache>());
 builder.Services.AddSingleton<IPolicyLookup>(sp => sp.GetRequiredService<FrozenPolicyCache>());
+builder.Services.AddSingleton<PolicySyncGate>();
 
 builder.Services.AddSingleton(sp =>
 {
@@ -153,7 +154,8 @@ builder.Services.AddSingleton<GateProcessingPipeline>(sp => new GateProcessingPi
     sp.GetRequiredService<NetworkFaultToggle>(),
     sp.GetRequiredService<IBarrierActuator>(),
     sp.GetRequiredService<OutboxSyncService>(),
-    sp.GetRequiredService<TimeProvider>()));
+    sp.GetRequiredService<TimeProvider>(),
+    requireAuditBeforeOpen: sp.GetRequiredService<IConfiguration>().GetValue("Gate:RequireAuditBeforeOpen", false)));
 
 builder.Services.AddSingleton<GateOrchestratorService>();
 

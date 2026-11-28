@@ -4,6 +4,7 @@ const canvas = new GateCanvasRenderer(document.getElementById('gateCanvas'));
 const el = (id) => document.getElementById(id);
 
 let isOffline = false;
+let currentEventSource = null;
 const recentPassages = [];
 
 function escapeHtml(value) {
@@ -20,6 +21,11 @@ if (apiKeyInput) {
   apiKeyInput.value = sessionStorage.getItem('gatesight_api_key') || '';
   apiKeyInput.addEventListener('input', () => {
     sessionStorage.setItem('gatesight_api_key', apiKeyInput.value.trim());
+  });
+  apiKeyInput.addEventListener('change', () => {
+    loadInitialState();
+    loadPolicies();
+    connectSse();
   });
 }
 
@@ -50,7 +56,7 @@ async function reportIfFailed(res, errorElementId = 'actionError') {
 }
 
 async function loadInitialState() {
-  const res = await fetch('/api/gate/state');
+  const res = await fetch('/api/gate/state', { headers: buildHeaders(false) });
   if (!res.ok) return;
   const state = await res.json();
 
@@ -78,7 +84,16 @@ async function loadInitialState() {
 }
 
 function connectSse() {
-  const es = new EventSource('/api/gate/stream');
+  if (currentEventSource) {
+    currentEventSource.close();
+  }
+
+  const key = apiKeyInput?.value.trim();
+  const streamUrl = key
+    ? `/api/gate/stream?api_key=${encodeURIComponent(key)}`
+    : '/api/gate/stream';
+  const es = new EventSource(streamUrl);
+  currentEventSource = es;
 
   es.onopen = () => {
     el('ssePill').textContent = 'SSE: CONNECTED';
@@ -318,7 +333,7 @@ el('customSimBtn').addEventListener('click', async () => {
 });
 
 async function loadPolicies() {
-  const res = await fetch('/api/policies');
+  const res = await fetch('/api/policies', { headers: buildHeaders(false) });
   if (!res.ok) return;
   const data = await res.json();
   el('policySnapshotBadge').textContent = `Snapshot v${data.snapshotVersion} (${data.count})`;

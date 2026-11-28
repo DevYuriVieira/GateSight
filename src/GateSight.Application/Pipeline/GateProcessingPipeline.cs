@@ -34,6 +34,7 @@ public sealed class GateProcessingPipeline
     private readonly OutboxSyncService? _outboxSyncService;
     private readonly TimeProvider _timeProvider;
     private readonly int _defaultMaxOutboxAttempts;
+    private readonly bool _requireAuditBeforeOpen;
 
     public GateProcessingPipeline(
         IAnprEngine anprEngine,
@@ -44,7 +45,8 @@ public sealed class GateProcessingPipeline
         IBarrierActuator? barrierActuator = null,
         OutboxSyncService? outboxSyncService = null,
         TimeProvider? timeProvider = null,
-        int defaultMaxOutboxAttempts = 10)
+        int defaultMaxOutboxAttempts = 10,
+        bool requireAuditBeforeOpen = false)
     {
         _anprEngine = anprEngine ?? throw new ArgumentNullException(nameof(anprEngine));
         _consensusAggregator = consensusAggregator ?? throw new ArgumentNullException(nameof(consensusAggregator));
@@ -55,6 +57,7 @@ public sealed class GateProcessingPipeline
         _outboxSyncService = outboxSyncService;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _defaultMaxOutboxAttempts = defaultMaxOutboxAttempts;
+        _requireAuditBeforeOpen = requireAuditBeforeOpen;
     }
 
     public async Task<FrameProcessingOutcome> ProcessFrameAsync(
@@ -96,7 +99,7 @@ public sealed class GateProcessingPipeline
 
         if (decision is not null)
         {
-            if (decision.ShouldOpenBarrier && _barrierActuator is not null)
+            if (!_requireAuditBeforeOpen && decision.ShouldOpenBarrier && _barrierActuator is not null)
             {
                 await _barrierActuator.ActuateAsync(decision, cancellationToken).ConfigureAwait(false);
             }
@@ -138,6 +141,11 @@ public sealed class GateProcessingPipeline
                 {
                     _outboxSyncService?.NotifyPendingWork();
                 }
+            }
+
+            if (_requireAuditBeforeOpen && decision.ShouldOpenBarrier && _barrierActuator is not null)
+            {
+                await _barrierActuator.ActuateAsync(decision, cancellationToken).ConfigureAwait(false);
             }
         }
 

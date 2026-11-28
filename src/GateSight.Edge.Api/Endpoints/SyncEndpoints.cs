@@ -55,7 +55,7 @@ public static class SyncEndpoints
                 deadLetter = counts.DeadLetter,
                 items
             });
-        });
+        }).AddEndpointFilter<ReadApiKeyEndpointFilter>();
 
         group.MapPost("/drain", async (
             OutboxSyncService syncService,
