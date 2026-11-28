@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using GateSight.Application.Abstractions;
 using GateSight.Application.Pipeline;
 using GateSight.Application.Sync;
@@ -13,11 +14,19 @@ using GateSight.Inference.Onnx;
 using GateSight.Inference.Synthetic;
 using GateSight.Storage.Cache;
 using GateSight.Storage.Sqlite;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.FileProviders;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 16 * 1024 * 1024;
+});
 
 builder.Services.AddProblemDetails(options =>
 {
@@ -25,6 +34,57 @@ builder.Services.AddProblemDetails(options =>
     {
         ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier;
     };
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (ctx, cancellationToken) =>
+    {
+        ctx.HttpContext.Response.Headers.RetryAfter = "1";
+        var problem = new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Too Many Requests",
+            Type = "https://gatesight.edge/errors/rate-limit-exceeded",
+            Detail = "Edge API rate limit exceeded."
+        };
+        problem.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier;
+
+        ctx.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await ctx.HttpContext.Response.WriteAsJsonAsync(
+            problem,
+            options: null,
+            contentType: "application/problem+json",
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    };
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var path = httpContext.Request.Path;
+        if (path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/metrics", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetNoLimiter("infra");
+        }
+
+        var security = httpContext.RequestServices.GetRequiredService<SecurityOptions>();
+        if (security.RateLimitPermitLimit <= 0)
+        {
+            return RateLimitPartition.GetNoLimiter("disabled");
+        }
+
+        return RateLimitPartition.GetTokenBucketLimiter(
+            "edge-global",
+            _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = security.RateLimitPermitLimit,
+                TokensPerPeriod = security.RateLimitPermitLimit,
+                ReplenishmentPeriod = TimeSpan.FromSeconds(Math.Max(1, security.RateLimitWindowSeconds)),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
 });
 
 builder.Services.AddOpenApi();
@@ -176,6 +236,50 @@ if (webDirectory is not null)
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
     app.UseStaticFiles(new StaticFileOptions { FileProvider = fileProvider });
 }
+
+app.UseRateLimiter();
+
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsPost(context.Request.Method) || HttpMethods.IsPut(context.Request.Method))
+    {
+        var security = context.RequestServices.GetRequiredService<SecurityOptions>();
+        var path = context.Request.Path;
+        var maxBytes = path.StartsWithSegments("/api/gate/frames", StringComparison.OrdinalIgnoreCase)
+            ? security.FrameMaxRequestBodyBytes
+            : path.Equals("/api/policies/bulk", StringComparison.OrdinalIgnoreCase)
+                ? security.BulkPolicyMaxRequestBodyBytes
+                : security.DefaultMaxRequestBodyBytes;
+
+        var bodyLimitFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (bodyLimitFeature is { IsReadOnly: false })
+        {
+            bodyLimitFeature.MaxRequestBodySize = maxBytes;
+        }
+
+        if (context.Request.ContentLength > maxBytes)
+        {
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status413PayloadTooLarge,
+                Title = "Payload Too Large",
+                Type = "https://gatesight.edge/errors/payload-too-large",
+                Detail = $"Request body exceeds the {maxBytes} byte limit for '{path}'."
+            };
+            problem.Extensions["traceId"] = context.TraceIdentifier;
+
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            await context.Response.WriteAsJsonAsync(
+                problem,
+                options: null,
+                contentType: "application/problem+json",
+                cancellationToken: context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+    }
+
+    await next().ConfigureAwait(false);
+});
 
 app.MapOpenApi("/openapi/v1.json");
 app.MapPrometheusScrapingEndpoint("/metrics");

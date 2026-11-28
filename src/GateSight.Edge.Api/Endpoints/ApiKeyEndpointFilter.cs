@@ -7,6 +7,11 @@ public sealed record SecurityOptions
 {
     public string? ApiKey { get; init; }
     public bool ProtectReadEndpoints { get; init; }
+    public int RateLimitPermitLimit { get; init; } = 300;
+    public int RateLimitWindowSeconds { get; init; } = 1;
+    public long DefaultMaxRequestBodyBytes { get; init; } = 512 * 1024;
+    public long FrameMaxRequestBodyBytes { get; init; } = 16 * 1024 * 1024;
+    public long BulkPolicyMaxRequestBodyBytes { get; init; } = 2 * 1024 * 1024;
 }
 
 public sealed class ApiKeyEndpointFilter : IEndpointFilter
@@ -64,14 +69,6 @@ public sealed class ReadApiKeyEndpointFilter : IEndpointFilter
         var httpContext = context.HttpContext;
         if (httpContext.Request.Headers.TryGetValue("X-Api-Key", out var headerKey) &&
             ApiKeyEndpointFilter.FixedTimeEquals(headerKey.ToString(), _options.ApiKey))
-        {
-            return next(context);
-        }
-
-        // Browser EventSource cannot attach custom headers; allow query token exclusively on the SSE stream path.
-        if (httpContext.Request.Path.Equals("/api/gate/stream", StringComparison.OrdinalIgnoreCase) &&
-            httpContext.Request.Query.TryGetValue("api_key", out var queryKey) &&
-            ApiKeyEndpointFilter.FixedTimeEquals(queryKey.ToString(), _options.ApiKey))
         {
             return next(context);
         }

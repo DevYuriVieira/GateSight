@@ -4,7 +4,8 @@ const canvas = new GateCanvasRenderer(document.getElementById('gateCanvas'));
 const el = (id) => document.getElementById(id);
 
 let isOffline = false;
-let currentEventSource = null;
+let sseAbortController = null;
+let sseReconnectTimer = null;
 const recentPassages = [];
 
 function escapeHtml(value) {
@@ -83,30 +84,8 @@ async function loadInitialState() {
   renderPassagesTable();
 }
 
-function connectSse() {
-  if (currentEventSource) {
-    currentEventSource.close();
-  }
-
-  const key = apiKeyInput?.value.trim();
-  const streamUrl = key
-    ? `/api/gate/stream?api_key=${encodeURIComponent(key)}`
-    : '/api/gate/stream';
-  const es = new EventSource(streamUrl);
-  currentEventSource = es;
-
-  es.onopen = () => {
-    el('ssePill').textContent = 'SSE: CONNECTED';
-    el('ssePill').className = 'pill pill-ok';
-  };
-
-  es.onerror = () => {
-    el('ssePill').textContent = 'SSE: RECONNECTING';
-    el('ssePill').className = 'pill pill-warn';
-  };
-
-  es.addEventListener('frame.processed', (ev) => {
-    const d = JSON.parse(ev.data);
+const sseEventHandlers = {
+  'frame.processed': (d) => {
     el('rawOcrValue').textContent = d.rawOcr || '—';
     el('normPlateValue').textContent = d.normalizedPlate || 'INVALID';
     el('formatValue').textContent = `${d.plateFormat} (${d.correctionCount} corr.)`;
@@ -121,10 +100,8 @@ function connectSse() {
       el('lastLatencyBadge').textContent = `${d.timingsMs.total.toFixed(2)} ms`;
       el('lastLatencyBadge').className = d.timingsMs.total < 50 ? 'badge badge-ok' : 'badge badge-denied';
     }
-  });
-
-  es.addEventListener('consensus.updated', (ev) => {
-    const d = JSON.parse(ev.data);
+  },
+  'consensus.updated': (d) => {
     el('consensusBadge').textContent = d.isFastTrack
       ? `FAST-TRACK: ${d.winningPlate}`
       : d.status.toUpperCase();
@@ -147,10 +124,8 @@ function connectSse() {
           </div>`;
       })
       .join('');
-  });
-
-  es.addEventListener('gate.decision', (ev) => {
-    const d = JSON.parse(ev.data);
+  },
+  'gate.decision': (d) => {
     updateBarrierUi(d.barrierState);
 
     recentPassages.unshift({
@@ -163,17 +138,102 @@ function connectSse() {
     });
     if (recentPassages.length > 20) recentPassages.pop();
     renderPassagesTable();
-  });
-
-  es.addEventListener('sync.state', (ev) => {
-    const d = JSON.parse(ev.data);
+  },
+  'sync.state': (d) => {
     updateNetworkUi(d.offlineSimulated);
     updateOutboxUi(d.pendingCount, d.sentCount, d.deadLetterCount);
-  });
+  },
+  'metrics.tick': (d) => {
+    updateMetricsUi(d);
+  }
+};
 
-  es.addEventListener('metrics.tick', (ev) => {
-    updateMetricsUi(JSON.parse(ev.data));
-  });
+function dispatchSseFrame(rawFrame) {
+  const normalized = rawFrame.replaceAll('\r\n', '\n');
+  if (!normalized || normalized.startsWith(':')) {
+    return;
+  }
+
+  let eventName = 'message';
+  const dataLines = [];
+  for (const line of normalized.split('\n')) {
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+
+  if (dataLines.length === 0) {
+    return;
+  }
+
+  const handler = sseEventHandlers[eventName];
+  if (handler) {
+    handler(JSON.parse(dataLines.join('\n')));
+  }
+}
+
+async function connectSse() {
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer);
+    sseReconnectTimer = null;
+  }
+
+  if (sseAbortController) {
+    sseAbortController.abort();
+  }
+
+  const controller = new AbortController();
+  sseAbortController = controller;
+
+  try {
+    const res = await fetch('/api/gate/stream', {
+      headers: buildHeaders(false),
+      signal: controller.signal
+    });
+
+    if (!res.ok || !res.body) {
+      el('ssePill').textContent = res.status === 401 ? 'SSE: UNAUTHORIZED' : 'SSE: RECONNECTING';
+      el('ssePill').className = res.status === 401 ? 'pill pill-danger' : 'pill pill-warn';
+      if (res.status !== 401 && !controller.signal.aborted) {
+        sseReconnectTimer = setTimeout(connectSse, 2000);
+      }
+      return;
+    }
+
+    el('ssePill').textContent = 'SSE: CONNECTED';
+    el('ssePill').className = 'pill pill-ok';
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      let separatorIdx;
+      while ((separatorIdx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+        const match = buffer.match(/\r?\n\r?\n/);
+        const sepLen = match ? match[0].length : 2;
+        const frame = buffer.slice(0, separatorIdx);
+        buffer = buffer.slice(separatorIdx + sepLen);
+        dispatchSseFrame(frame);
+      }
+    }
+  } catch (err) {
+    if (controller.signal.aborted) {
+      return;
+    }
+  }
+
+  if (!controller.signal.aborted) {
+    el('ssePill').textContent = 'SSE: RECONNECTING';
+    el('ssePill').className = 'pill pill-warn';
+    sseReconnectTimer = setTimeout(connectSse, 2000);
+  }
 }
 
 function updateBarrierUi(state) {
