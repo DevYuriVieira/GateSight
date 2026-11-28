@@ -19,11 +19,17 @@ public static class NonMaxSuppression
         var validCount = 0;
         for (var i = 0; i < detections.Length; i++)
         {
-            if (detections[i].Confidence >= minConfidence &&
-                detections[i].Box.Width > 0f &&
-                detections[i].Box.Height > 0f)
+            var d = detections[i];
+            if (float.IsFinite(d.Confidence) &&
+                d.Confidence >= minConfidence &&
+                float.IsFinite(d.Box.X) &&
+                float.IsFinite(d.Box.Y) &&
+                float.IsFinite(d.Box.Width) &&
+                float.IsFinite(d.Box.Height) &&
+                d.Box.Width > 0f &&
+                d.Box.Height > 0f)
             {
-                detections[validCount++] = detections[i];
+                detections[validCount++] = d;
             }
         }
 

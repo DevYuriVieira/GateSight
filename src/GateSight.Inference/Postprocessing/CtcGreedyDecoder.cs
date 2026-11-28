@@ -16,7 +16,12 @@ public static class CtcGreedyDecoder
             return new CtcDecodeResult(string.Empty, 0.0);
         }
 
-        if (logits.Length < timeSteps * numClasses)
+        if ((uint)blankIndex >= (uint)numClasses)
+        {
+            throw new ArgumentOutOfRangeException(nameof(blankIndex), "Blank index must be within [0, numClasses).");
+        }
+
+        if (logits.Length < (long)timeSteps * numClasses)
         {
             throw new ArgumentException("Logits length is smaller than timeSteps * numClasses.", nameof(logits));
         }
@@ -30,15 +35,30 @@ public static class CtcGreedyDecoder
         {
             var row = logits.Slice(t * numClasses, numClasses);
 
-            var bestClass = 0;
-            var maxLogit = row[0];
-            for (var c = 1; c < numClasses; c++)
+            var bestClass = -1;
+            var maxLogit = float.NegativeInfinity;
+            var hasNaN = false;
+
+            for (var c = 0; c < numClasses; c++)
             {
-                if (row[c] > maxLogit)
+                var val = row[c];
+                if (float.IsNaN(val))
                 {
-                    maxLogit = row[c];
+                    hasNaN = true;
+                    break;
+                }
+
+                if (val > maxLogit)
+                {
+                    maxLogit = val;
                     bestClass = c;
                 }
+            }
+
+            if (hasNaN || bestClass < 0 || float.IsInfinity(maxLogit))
+            {
+                previousClass = blankIndex;
+                continue;
             }
 
             if (bestClass != blankIndex && bestClass != previousClass)
@@ -53,7 +73,7 @@ public static class CtcGreedyDecoder
                     }
 
                     buffer[charCount++] = alphabet[alphabetIndex];
-                    confidenceSum += expSum > 0.0 ? 1.0 / expSum : 0.0;
+                    confidenceSum += expSum > 0.0 && double.IsFinite(expSum) ? 1.0 / expSum : 0.0;
                 }
             }
 

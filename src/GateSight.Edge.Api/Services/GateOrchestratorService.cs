@@ -68,21 +68,32 @@ public sealed class GateOrchestratorService
             frameCount: frameCount,
             blurryFrames: injectBlurryFrames,
             injectOcrConfusion: injectOcrConfusion,
-            includeImageDataUrl: includeImageDataUrl);
+            includeImageDataUrl: includeImageDataUrl,
+            rentFromPool: true);
 
-        var outcomes = new List<FrameProcessingOutcome>(burst.Count);
-        foreach (var frame in burst)
+        try
         {
-            var outcome = await ProcessSingleFrameAsync(frame, cancellationToken).ConfigureAwait(false);
-            outcomes.Add(outcome);
-
-            if (outcome.Decision is not null)
+            var outcomes = new List<FrameProcessingOutcome>(burst.Count);
+            foreach (var frame in burst)
             {
-                break;
+                var outcome = await ProcessSingleFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+                outcomes.Add(outcome);
+
+                if (outcome.Decision is not null)
+                {
+                    break;
+                }
+            }
+
+            return outcomes;
+        }
+        finally
+        {
+            foreach (var frame in burst)
+            {
+                frame.ReleaseBuffer();
             }
         }
-
-        return outcomes;
     }
 
     public async Task PublishSyncStateAsync(CancellationToken cancellationToken = default)

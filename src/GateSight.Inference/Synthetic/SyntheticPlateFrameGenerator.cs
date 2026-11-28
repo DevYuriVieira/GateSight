@@ -1,3 +1,4 @@
+using System.Buffers;
 using GateSight.Application.Abstractions;
 using GateSight.Domain.Consensus;
 
@@ -19,44 +20,59 @@ public sealed class SyntheticPlateFrameGenerator
         bool injectOcrConfusion = false,
         bool includeImageDataUrl = false,
         int width = DefaultWidth,
-        int height = DefaultHeight)
+        int height = DefaultHeight,
+        bool rentFromPool = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gateId);
         ArgumentException.ThrowIfNullOrWhiteSpace(plateText);
 
-        var rgb = new byte[width * height * 3];
-        var normalizedText = plateText.Trim().ToUpperInvariant();
-
-        FillVehicleBackground(rgb, width, height);
-        DrawMercosulPlate(rgb, width, height, normalizedText);
-
-        if (injectBlur)
+        var byteLength = width * height * 3;
+        var rgb = rentFromPool ? ArrayPool<byte>.Shared.Rent(byteLength) : new byte[byteLength];
+        try
         {
-            ApplyBoxBlur(rgb, width, height);
-            ApplyDeterministicNoise(rgb, seed: HashCode.Combine(normalizedText, frameIndex, 17), amplitude: 18);
-        }
-        else
-        {
-            ApplyDeterministicNoise(rgb, seed: HashCode.Combine(normalizedText, frameIndex), amplitude: 4);
-        }
+            var normalizedText = plateText.Trim().ToUpperInvariant();
 
-        string? dataUrl = null;
-        if (includeImageDataUrl)
-        {
-            dataUrl = EncodePngDataUrl(rgb, width, height);
-        }
+            FillVehicleBackground(rgb, width, height);
+            DrawMercosulPlate(rgb, width, height, normalizedText);
 
-        return new FrameEnvelope(
-            GateId: gateId,
-            Rgb24Pixels: rgb,
-            Width: width,
-            Height: height,
-            CapturedAtUtc: capturedAtUtc,
-            FrameIndex: frameIndex,
-            SyntheticHintPlate: normalizedText,
-            InjectBlur: injectBlur,
-            InjectOcrConfusion: injectOcrConfusion,
-            ImageDataUrl: dataUrl);
+            if (injectBlur)
+            {
+                ApplyBoxBlur(rgb, width, height);
+                ApplyDeterministicNoise(rgb, byteLength, seed: HashCode.Combine(normalizedText, frameIndex, 17), amplitude: 18);
+            }
+            else
+            {
+                ApplyDeterministicNoise(rgb, byteLength, seed: HashCode.Combine(normalizedText, frameIndex), amplitude: 4);
+            }
+
+            string? dataUrl = null;
+            if (includeImageDataUrl)
+            {
+                dataUrl = EncodePngDataUrl(rgb.AsSpan(0, byteLength), width, height);
+            }
+
+            return new FrameEnvelope(
+                GateId: gateId,
+                Rgb24Pixels: rgb,
+                Width: width,
+                Height: height,
+                CapturedAtUtc: capturedAtUtc,
+                FrameIndex: frameIndex,
+                SyntheticHintPlate: normalizedText,
+                InjectBlur: injectBlur,
+                InjectOcrConfusion: injectOcrConfusion,
+                ImageDataUrl: dataUrl,
+                IsPooledBuffer: rentFromPool);
+        }
+        catch
+        {
+            if (rentFromPool)
+            {
+                ArrayPool<byte>.Shared.Return(rgb);
+            }
+
+            throw;
+        }
     }
 
     public IReadOnlyList<FrameEnvelope> GenerateVehicleBurst(
@@ -67,7 +83,8 @@ public sealed class SyntheticPlateFrameGenerator
         int blurryFrames = 0,
         bool injectOcrConfusion = false,
         int frameIntervalMs = 60,
-        bool includeImageDataUrl = false)
+        bool includeImageDataUrl = false,
+        bool rentFromPool = false)
     {
         if (frameCount <= 0)
         {
@@ -75,22 +92,40 @@ public sealed class SyntheticPlateFrameGenerator
         }
 
         var frames = new FrameEnvelope[frameCount];
-        for (var i = 0; i < frameCount; i++)
+        var created = 0;
+        try
         {
-            var isBlurry = i < blurryFrames;
-            var applyConfusion = injectOcrConfusion && !isBlurry && i == blurryFrames;
+            for (var i = 0; i < frameCount; i++)
+            {
+                var isBlurry = i < blurryFrames;
+                var applyConfusion = injectOcrConfusion && !isBlurry && i == blurryFrames;
 
-            frames[i] = GenerateFrame(
-                gateId,
-                plateText,
-                startUtc.AddMilliseconds(i * frameIntervalMs),
-                frameIndex: i,
-                injectBlur: isBlurry,
-                injectOcrConfusion: applyConfusion,
-                includeImageDataUrl: includeImageDataUrl);
+                frames[i] = GenerateFrame(
+                    gateId,
+                    plateText,
+                    startUtc.AddMilliseconds(i * frameIntervalMs),
+                    frameIndex: i,
+                    injectBlur: isBlurry,
+                    injectOcrConfusion: applyConfusion,
+                    includeImageDataUrl: includeImageDataUrl,
+                    rentFromPool: rentFromPool);
+                created++;
+            }
+
+            return frames;
         }
+        catch
+        {
+            if (rentFromPool)
+            {
+                for (var i = 0; i < created; i++)
+                {
+                    frames[i].ReleaseBuffer();
+                }
+            }
 
-        return frames;
+            throw;
+        }
     }
 
     private static void FillVehicleBackground(byte[] rgb, int width, int height)
@@ -179,43 +214,51 @@ public sealed class SyntheticPlateFrameGenerator
 
     private static void ApplyBoxBlur(byte[] rgb, int width, int height)
     {
-        var copy = new byte[rgb.Length];
-        Buffer.BlockCopy(rgb, 0, copy, 0, rgb.Length);
-
-        for (var y = 1; y < height - 1; y++)
+        var byteLength = width * height * 3;
+        var copy = ArrayPool<byte>.Shared.Rent(byteLength);
+        try
         {
-            for (var x = 1; x < width - 1; x++)
-            {
-                var dstIdx = ((y * width) + x) * 3;
-                for (var c = 0; c < 3; c++)
-                {
-                    var sum = 0;
-                    for (var ky = -1; ky <= 1; ky++)
-                    {
-                        var row = (y + ky) * width;
-                        for (var kx = -1; kx <= 1; kx++)
-                        {
-                            sum += copy[((row + x + kx) * 3) + c];
-                        }
-                    }
+            Buffer.BlockCopy(rgb, 0, copy, 0, byteLength);
 
-                    rgb[dstIdx + c] = (byte)(sum / 9);
+            for (var y = 1; y < height - 1; y++)
+            {
+                for (var x = 1; x < width - 1; x++)
+                {
+                    var dstIdx = ((y * width) + x) * 3;
+                    for (var c = 0; c < 3; c++)
+                    {
+                        var sum = 0;
+                        for (var ky = -1; ky <= 1; ky++)
+                        {
+                            var row = (y + ky) * width;
+                            for (var kx = -1; kx <= 1; kx++)
+                            {
+                                sum += copy[((row + x + kx) * 3) + c];
+                            }
+                        }
+
+                        rgb[dstIdx + c] = (byte)(sum / 9);
+                    }
                 }
             }
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(copy);
+        }
     }
 
-    private static void ApplyDeterministicNoise(byte[] rgb, int seed, int amplitude)
+    private static void ApplyDeterministicNoise(byte[] rgb, int byteLength, int seed, int amplitude)
     {
         var rng = new Random(seed);
-        for (var i = 0; i < rgb.Length; i++)
+        for (var i = 0; i < byteLength; i++)
         {
             var delta = rng.Next(-amplitude, amplitude + 1);
             rgb[i] = (byte)Math.Clamp(rgb[i] + delta, 0, 255);
         }
     }
 
-    private static string EncodePngDataUrl(byte[] rgb, int width, int height)
+    private static string EncodePngDataUrl(ReadOnlySpan<byte> rgb, int width, int height)
     {
         var pngBytes = Rgb24PngEncoder.Encode(rgb, width, height);
         return $"data:image/png;base64,{Convert.ToBase64String(pngBytes)}";

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 
@@ -29,13 +30,22 @@ internal static class Rgb24PngEncoder
             using (var zlib = new ZLibStream(idatBuffer, CompressionLevel.Fastest, leaveOpen: true))
             {
                 var rowBytes = width * 3;
-                var scanline = new byte[rowBytes + 1];
-                scanline[0] = 0;
-
-                for (var y = 0; y < height; y++)
+                var scanlineLength = rowBytes + 1;
+                var rentedScanline = ArrayPool<byte>.Shared.Rent(scanlineLength);
+                try
                 {
-                    rgb24.Slice(y * rowBytes, rowBytes).CopyTo(scanline.AsSpan(1));
-                    zlib.Write(scanline);
+                    var scanline = rentedScanline.AsSpan(0, scanlineLength);
+                    scanline[0] = 0;
+
+                    for (var y = 0; y < height; y++)
+                    {
+                        rgb24.Slice(y * rowBytes, rowBytes).CopyTo(scanline[1..]);
+                        zlib.Write(scanline);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rentedScanline);
                 }
             }
 
