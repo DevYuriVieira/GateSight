@@ -8,6 +8,8 @@ public sealed record ConsensusOptions
     public double MinWeightedScore { get; init; } = 2.40;
     public double FastTrackConfidence { get; init; } = 0.97;
     public int FastTrackMinVotes { get; init; } = 2;
+    public int MaxClockSkewMs { get; init; } = 2000;
+    public int MaxTrackedGates { get; init; } = 64;
 
     public void Validate()
     {
@@ -39,6 +41,16 @@ public sealed record ConsensusOptions
         if (FastTrackMinVotes < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(FastTrackMinVotes), "FastTrackMinVotes cannot be negative.");
+        }
+
+        if (MaxClockSkewMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MaxClockSkewMs), "MaxClockSkewMs cannot be negative.");
+        }
+
+        if (MaxTrackedGates < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MaxTrackedGates), "MaxTrackedGates must be at least 1.");
         }
     }
 }

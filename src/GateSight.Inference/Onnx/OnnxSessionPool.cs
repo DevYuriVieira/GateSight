@@ -9,6 +9,7 @@ public sealed class OnnxSessionPool : IDisposable
     private readonly SemaphoreSlim _semaphore;
     private readonly List<InferenceSession> _allSessions = [];
     private int _disposed;
+    private int _refCount = 1;
 
     public OnnxSessionPool(string modelPath, int poolSize, int intraOpNumThreads)
     {
@@ -20,18 +21,31 @@ public sealed class OnnxSessionPool : IDisposable
 
         _semaphore = new SemaphoreSlim(poolSize, poolSize);
 
-        for (var i = 0; i < poolSize; i++)
+        try
         {
-            using var sessionOptions = new SessionOptions
+            for (var i = 0; i < poolSize; i++)
             {
-                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-                ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-                IntraOpNumThreads = Math.Max(1, intraOpNumThreads)
-            };
+                using var sessionOptions = new SessionOptions
+                {
+                    GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                    ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                    IntraOpNumThreads = Math.Max(1, intraOpNumThreads)
+                };
 
-            var session = new InferenceSession(modelPath, sessionOptions);
-            _allSessions.Add(session);
-            _sessions.Enqueue(session);
+                var session = new InferenceSession(modelPath, sessionOptions);
+                _allSessions.Add(session);
+                _sessions.Enqueue(session);
+            }
+        }
+        catch
+        {
+            foreach (var created in _allSessions)
+            {
+                created.Dispose();
+            }
+
+            _semaphore.Dispose();
+            throw;
         }
     }
 
@@ -39,27 +53,41 @@ public sealed class OnnxSessionPool : IDisposable
 
     public async ValueTask<PooledSession> RentAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
-        await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        if (_sessions.TryDequeue(out var session))
+        if (!TryRetain())
         {
-            return new PooledSession(this, session);
+            throw new ObjectDisposedException(nameof(OnnxSessionPool));
         }
 
-        _semaphore.Release();
-        throw new InvalidOperationException("ONNX session pool state became inconsistent.");
+        try
+        {
+            await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            if (Volatile.Read(ref _disposed) == 1)
+            {
+                _semaphore.Release();
+                throw new ObjectDisposedException(nameof(OnnxSessionPool));
+            }
+
+            if (_sessions.TryDequeue(out var session))
+            {
+                return new PooledSession(this, session);
+            }
+
+            _semaphore.Release();
+            throw new InvalidOperationException("ONNX session pool state became inconsistent.");
+        }
+        catch
+        {
+            ReleaseRef();
+            throw;
+        }
     }
 
     private void Return(InferenceSession session)
     {
-        if (Volatile.Read(ref _disposed) == 1)
-        {
-            return;
-        }
-
         _sessions.Enqueue(session);
         _semaphore.Release();
+        ReleaseRef();
     }
 
     public void Dispose()
@@ -69,17 +97,42 @@ public sealed class OnnxSessionPool : IDisposable
             return;
         }
 
-        foreach (var session in _allSessions)
-        {
-            session.Dispose();
-        }
-
-        _semaphore.Dispose();
+        ReleaseRef();
     }
 
-    public readonly struct PooledSession : IDisposable
+    private bool TryRetain()
     {
-        private readonly OnnxSessionPool _pool;
+        while (true)
+        {
+            var current = Volatile.Read(ref _refCount);
+            if (current <= 0 || Volatile.Read(ref _disposed) == 1)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+            {
+                return true;
+            }
+        }
+    }
+
+    private void ReleaseRef()
+    {
+        if (Interlocked.Decrement(ref _refCount) == 0)
+        {
+            foreach (var session in _allSessions)
+            {
+                session.Dispose();
+            }
+
+            _semaphore.Dispose();
+        }
+    }
+
+    public struct PooledSession : IDisposable
+    {
+        private OnnxSessionPool? _pool;
 
         public PooledSession(OnnxSessionPool pool, InferenceSession session)
         {
@@ -89,6 +142,10 @@ public sealed class OnnxSessionPool : IDisposable
 
         public InferenceSession Session { get; }
 
-        public void Dispose() => _pool?.Return(Session);
+        public void Dispose()
+        {
+            var pool = Interlocked.Exchange(ref _pool, null);
+            pool?.Return(Session);
+        }
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using GateSight.Domain.Consensus;
 using GateSight.Domain.Plates;
 using GateSight.Domain.Policies;
@@ -7,11 +6,13 @@ namespace GateSight.Domain.Decisions;
 
 public sealed class GateDecisionEngine
 {
+    private const int LockStripeCount = 64;
+
     private readonly IPolicyLookup _policyLookup;
     private readonly AntiPassbackGuard _antiPassbackGuard;
     private readonly GateDecisionOptions _options;
     private readonly TimeProvider _timeProvider;
-    private readonly ConcurrentDictionary<string, Lock> _gateLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock[] _stripedLocks;
 
     public GateDecisionEngine(
         IPolicyLookup policyLookup,
@@ -23,6 +24,12 @@ public sealed class GateDecisionEngine
         _antiPassbackGuard = antiPassbackGuard ?? throw new ArgumentNullException(nameof(antiPassbackGuard));
         _options = options ?? new GateDecisionOptions();
         _timeProvider = timeProvider ?? TimeProvider.System;
+
+        _stripedLocks = new Lock[LockStripeCount];
+        for (var i = 0; i < _stripedLocks.Length; i++)
+        {
+            _stripedLocks[i] = new Lock();
+        }
     }
 
     public GateDecision Evaluate(ConsensusResult consensusResult)
@@ -67,7 +74,8 @@ public sealed class GateDecisionEngine
         ArgumentException.ThrowIfNullOrWhiteSpace(gateId);
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedPlate);
 
-        var gateLock = _gateLocks.GetOrAdd(gateId, static _ => new Lock());
+        var stripeIndex = (uint)StringComparer.OrdinalIgnoreCase.GetHashCode(gateId) & (LockStripeCount - 1);
+        var gateLock = _stripedLocks[stripeIndex];
 
         lock (gateLock)
         {

@@ -33,6 +33,8 @@ public readonly struct RentedTensorBuffer : IDisposable
 
 public static class RgbToTensorPreprocessor
 {
+    public const int MaxDimension = 4096;
+
     public static RentedTensorBuffer RentAndConvert(
         ReadOnlySpan<byte> rgb24Pixels,
         int sourceWidth,
@@ -41,17 +43,17 @@ public static class RgbToTensorPreprocessor
         int targetHeight,
         BoundingBox? normalizedRoi = null)
     {
-        if (sourceWidth <= 0 || sourceHeight <= 0)
+        if (sourceWidth <= 0 || sourceHeight <= 0 || sourceWidth > MaxDimension || sourceHeight > MaxDimension)
         {
-            throw new ArgumentOutOfRangeException(nameof(sourceWidth), "Source dimensions must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(sourceWidth), $"Source dimensions must be between 1 and {MaxDimension}.");
         }
 
-        if (targetWidth <= 0 || targetHeight <= 0)
+        if (targetWidth <= 0 || targetHeight <= 0 || targetWidth > MaxDimension || targetHeight > MaxDimension)
         {
-            throw new ArgumentOutOfRangeException(nameof(targetWidth), "Target dimensions must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(targetWidth), $"Target dimensions must be between 1 and {MaxDimension}.");
         }
 
-        var requiredBytes = sourceWidth * sourceHeight * 3;
+        var requiredBytes = (long)sourceWidth * sourceHeight * 3L;
         if (rgb24Pixels.Length < requiredBytes)
         {
             throw new ArgumentException($"Expected at least {requiredBytes} RGB24 bytes.", nameof(rgb24Pixels));
@@ -89,8 +91,24 @@ public static class RgbToTensorPreprocessor
         int targetHeight,
         BoundingBox? normalizedRoi = null)
     {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || sourceWidth > MaxDimension || sourceHeight > MaxDimension)
+        {
+            throw new ArgumentOutOfRangeException(nameof(sourceWidth), $"Source dimensions must be between 1 and {MaxDimension}.");
+        }
+
+        if (targetWidth <= 0 || targetHeight <= 0 || targetWidth > MaxDimension || targetHeight > MaxDimension)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetWidth), $"Target dimensions must be between 1 and {MaxDimension}.");
+        }
+
+        var requiredBytes = (long)sourceWidth * sourceHeight * 3L;
+        if (rgb24Pixels.Length < requiredBytes)
+        {
+            throw new ArgumentException($"Expected at least {requiredBytes} RGB24 bytes.", nameof(rgb24Pixels));
+        }
+
         var planeSize = targetWidth * targetHeight;
-        if (destinationNchw.Length < planeSize * 3)
+        if (destinationNchw.Length < (long)planeSize * 3L)
         {
             throw new ArgumentException("Destination tensor span is too small.", nameof(destinationNchw));
         }

@@ -132,10 +132,29 @@ public sealed class AntiPassbackGuard
 
     private void MaybeAutoPurgeLocked(DateTimeOffset now)
     {
-        if (++_writesSincePurge >= AutoPurgeWriteThreshold)
+        if (++_writesSincePurge >= AutoPurgeWriteThreshold || _cooldowns.Count > _options.MaxTrackedEntries)
         {
             _writesSincePurge = 0;
             PurgeExpiredLocked(now);
+
+            if (_cooldowns.Count > _options.MaxTrackedEntries)
+            {
+                GatePlateKey? earliestKey = null;
+                var earliestExpiry = DateTimeOffset.MaxValue;
+                foreach (var (key, expiresAtUtc) in _cooldowns)
+                {
+                    if (expiresAtUtc < earliestExpiry)
+                    {
+                        earliestExpiry = expiresAtUtc;
+                        earliestKey = key;
+                    }
+                }
+
+                if (earliestKey.HasValue)
+                {
+                    _cooldowns.Remove(earliestKey.Value);
+                }
+            }
         }
     }
 

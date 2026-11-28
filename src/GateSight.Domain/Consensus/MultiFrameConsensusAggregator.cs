@@ -5,11 +5,14 @@ namespace GateSight.Domain.Consensus;
 
 public sealed class MultiFrameConsensusAggregator
 {
+    public const int MaxGateIdLength = 64;
     private const double ScoreTieEpsilon = 1e-9;
 
     private readonly ConsensusOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _windowDuration;
+    private readonly TimeSpan _maxClockSkew;
+    private readonly Lock _capacityLock = new();
     private readonly ConcurrentDictionary<string, GateWindowState> _gateStates = new(StringComparer.OrdinalIgnoreCase);
 
     public MultiFrameConsensusAggregator(
@@ -20,7 +23,10 @@ public sealed class MultiFrameConsensusAggregator
         _options.Validate();
         _timeProvider = timeProvider ?? TimeProvider.System;
         _windowDuration = TimeSpan.FromMilliseconds(_options.WindowDurationMs);
+        _maxClockSkew = TimeSpan.FromMilliseconds(_options.MaxClockSkewMs);
     }
+
+    public int TrackedGateCount => _gateStates.Count;
 
     public ConsensusResult Observe(
         string gateId,
@@ -45,14 +51,25 @@ public sealed class MultiFrameConsensusAggregator
     public ConsensusResult Observe(in FrameObservation observation)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(observation.GateId);
+        if (observation.GateId.Length > MaxGateIdLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(observation), $"GateId cannot exceed {MaxGateIdLength} characters.");
+        }
 
-        var gateState = _gateStates.GetOrAdd(observation.GateId, static _ => new GateWindowState());
+        var wallNow = _timeProvider.GetUtcNow();
+        var gateState = GetOrCreateGateState(observation.GateId, wallNow);
 
         lock (gateState.SyncLock)
         {
             var effectiveTimestamp = observation.TimestampUtc == default
-                ? _timeProvider.GetUtcNow()
+                ? wallNow
                 : observation.TimestampUtc;
+
+            // Clamp future clock skew so a misconfigured camera clock cannot advance LatestTimestamp and blind the lane.
+            if (effectiveTimestamp > wallNow + _maxClockSkew)
+            {
+                effectiveTimestamp = wallNow;
+            }
 
             var referenceNow = effectiveTimestamp > gateState.LatestTimestamp
                 ? effectiveTimestamp
@@ -160,7 +177,9 @@ public sealed class MultiFrameConsensusAggregator
 
         lock (gateState.SyncLock)
         {
-            var cutoff = _timeProvider.GetUtcNow() - _windowDuration;
+            var wallNow = _timeProvider.GetUtcNow();
+            var referenceNow = gateState.LatestTimestamp > wallNow ? gateState.LatestTimestamp : wallNow;
+            var cutoff = referenceNow - _windowDuration;
             EvictExpired(gateState, cutoff);
             return AggregateCandidates(gateState);
         }
@@ -176,6 +195,68 @@ public sealed class MultiFrameConsensusAggregator
             {
                 gateState.Clear();
             }
+        }
+    }
+
+    private GateWindowState GetOrCreateGateState(string gateId, DateTimeOffset wallNow)
+    {
+        if (_gateStates.TryGetValue(gateId, out var existing))
+        {
+            return existing;
+        }
+
+        lock (_capacityLock)
+        {
+            if (_gateStates.TryGetValue(gateId, out existing))
+            {
+                return existing;
+            }
+
+            if (_gateStates.Count >= _options.MaxTrackedGates)
+            {
+                EvictLeastActiveGate(wallNow);
+            }
+
+            var created = new GateWindowState();
+            _gateStates[gateId] = created;
+            return created;
+        }
+    }
+
+    private void EvictLeastActiveGate(DateTimeOffset wallNow)
+    {
+        var cutoff = wallNow - _windowDuration;
+        string? oldestKey = null;
+        var oldestTimestamp = DateTimeOffset.MaxValue;
+
+        foreach (var (key, state) in _gateStates)
+        {
+            DateTimeOffset stateTimestamp;
+            var isEmpty = false;
+
+            lock (state.SyncLock)
+            {
+                EvictExpired(state, cutoff);
+                isEmpty = state.Entries.Count == 0;
+                stateTimestamp = state.LatestTimestamp;
+            }
+
+            if (isEmpty)
+            {
+                _gateStates.TryRemove(key, out _);
+                return;
+            }
+
+            if (stateTimestamp < oldestTimestamp)
+            {
+                oldestTimestamp = stateTimestamp;
+                oldestKey = key;
+            }
+        }
+
+        if (oldestKey is not null)
+        {
+            _gateStates.TryRemove(oldestKey, out _);
         }
     }
 

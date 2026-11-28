@@ -20,7 +20,15 @@ public sealed class OnnxAnprEngine : IAnprEngine, IDisposable
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _detectorPool = new OnnxSessionPool(_options.DetectorModelPath, _options.SessionPoolSize, _options.IntraOpNumThreads);
-        _ocrPool = new OnnxSessionPool(_options.OcrModelPath, _options.SessionPoolSize, _options.IntraOpNumThreads);
+        try
+        {
+            _ocrPool = new OnnxSessionPool(_options.OcrModelPath, _options.SessionPoolSize, _options.IntraOpNumThreads);
+        }
+        catch
+        {
+            _detectorPool.Dispose();
+            throw;
+        }
     }
 
     public string ProviderName => "Onnx";
