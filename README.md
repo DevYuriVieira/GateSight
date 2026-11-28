@@ -13,7 +13,7 @@
 [![CI](https://github.com/DevYuriVieira/GateSight/actions/workflows/ci.yml/badge.svg)](https://github.com/DevYuriVieira/GateSight/actions/workflows/ci.yml)
 [![Automated Tests](https://img.shields.io/badge/Tests-180%20Passing-brightgreen?logo=xunit&logoColor=white)](#21-automated-testing-strategy-istqb-matrix)
 [![Benchmarks](https://img.shields.io/badge/Hot%20Path-22.05ns%20%7C%200%20B-blue?logo=dotnet&logoColor=white)](#31-empirical-benchmarks-benchmarkdotnet--k6-load-suite)
-[![Quality Gate](https://img.shields.io/badge/Quality%20Gate-Principal%20Hardened-success)](#21-automated-testing-strategy-istqb-matrix)
+[![Quality Gate](https://img.shields.io/badge/Quality%20Gate-Verified-success)](#21-automated-testing-strategy-istqb-matrix)
 
 **Offline-First Edge ANPR / LPR Gate Control Engine — Sub-50ms Deterministic Barrier Architecture**  
 *A single-node, low-GC .NET 10 edge inference and access-control engine engineered for deterministic barrier decisions, zero-allocation Mercosul normalization, lock-free L1 `FrozenDictionary` caching, SQLite WAL outbox durability, and optional `ParkMesh` integration.*
@@ -1274,7 +1274,7 @@ Measured on `.NET 10.0.11 (X64 RyuJIT AVX2)`, Windows 11, `[MemoryDiagnoser]`, w
 - [x] **Lock-Free L1 `FrozenDictionary` + Bulk Policy Sync:** Zero-allocation Span lookups, `PolicySyncGate` linearizability, and single-TX upserts (`RETURNING version`).
 - [x] **Zero-LOH Inference & Embedded ONNX Runtime:** Pooled RGB24 & NCHW buffers, atomic session reference counting, NaN-safe NMS/CTC, and deterministic synthetic fallback.
 - [x] **SQLite WAL Outbox + `.db.lock` & Lease Claim:** Atomic `passage + outbox`, real persisted `sqliteCommitMs`, DLQ replay, offline zero-churn, and dual retention checkpoint.
-- [x] **Principal-Grade Edge Security & Observability:** Header-only `fetch` SSE, RFC 9457 `413`/`429`, optional `ProtectReadEndpoints`, Prometheus/Grafana, and 180 ISTQB tests.
+- [x] **Edge Security & Observability:** Header-only `fetch` SSE, RFC 9457 `413`/`429`, optional `ProtectReadEndpoints`, Prometheus/Grafana, and 180 ISTQB tests.
 - [ ] **Field Hardware Drivers:** Trained INT8 Mercosul/Legacy `.onnx` weights, live RTSP/V4L2 camera grabber, and physical Modbus TCP / GPIO barrier relay with inductive loop sensor feedback.
 
 ---
@@ -2534,7 +2534,7 @@ Medições executadas em `.NET 10.0.11 (X64 RyuJIT AVX2)`, Windows 11, `[MemoryD
 - [x] **Cache L1 `FrozenDictionary` + Bulk Policy Sync:** Leituras `0 B`, linearizabilidade via `PolicySyncGate` e upserts com `RETURNING version`.
 - [x] **Inferência Zero-LOH e ONNX Runtime Embarcado:** Buffers RGB24 e NCHW em `ArrayPool`, *reference counting* atômico, NMS/CTC seguros contra `NaN` e motor sintético.
 - [x] **Outbox SQLite WAL + `.db.lock` & Lease Claim:** `passage + outbox` atômicos, `sqliteCommitMs` real persistido, replay de DLQ, zero-churn offline e retenção dupla.
-- [x] **Segurança & Observabilidade Nível Principal:** SSE via `fetch` autenticado por header, limites `413`/`429` RFC 9457, `ProtectReadEndpoints`, Prometheus/Grafana e 180 testes ISTQB.
+- [x] **Segurança & Observabilidade de Borda:** SSE via `fetch` autenticado por header, limites `413`/`429` RFC 9457, `ProtectReadEndpoints`, Prometheus/Grafana e 180 testes ISTQB.
 - [ ] **Drivers Físicos de Borda em Campo:** Pesos `.onnx` Mercosul/Antiga treinados em INT8, captura de vídeo RTSP/V4L2 em tempo real e acionamento físico Modbus TCP / GPIO com retorno de laço indutivo.
 
 ---
