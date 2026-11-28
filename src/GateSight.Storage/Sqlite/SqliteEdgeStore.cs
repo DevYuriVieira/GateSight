@@ -316,6 +316,26 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                         await outboxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
 
+                    var measuredWriteMs = Math.Max(0.001, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
+                    var totalWithCommitMs = passage.StageTimings.PreprocessMs +
+                                            passage.StageTimings.DetectMs +
+                                            passage.StageTimings.OcrMs +
+                                            passage.StageTimings.ConsensusAndDecisionMs +
+                                            Math.Max(passage.StageTimings.SqliteCommitMs, measuredWriteMs);
+
+                    await using (var latencyCmd = conn.CreateCommand())
+                    {
+                        latencyCmd.Transaction = tx;
+                        latencyCmd.CommandText = """
+                            UPDATE gate_passages
+                            SET total_latency_ms = $totalLatencyMs
+                            WHERE passage_id = $passageId;
+                            """;
+                        latencyCmd.Parameters.AddWithValue("$totalLatencyMs", totalWithCommitMs);
+                        latencyCmd.Parameters.AddWithValue("$passageId", passageIdText);
+                        await latencyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
                     await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch
@@ -324,23 +344,6 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                     throw;
                 }
             }
-
-            var measuredCommitMs = Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds;
-            var totalWithCommitMs = passage.StageTimings.PreprocessMs +
-                                    passage.StageTimings.DetectMs +
-                                    passage.StageTimings.OcrMs +
-                                    passage.StageTimings.ConsensusAndDecisionMs +
-                                    Math.Max(passage.StageTimings.SqliteCommitMs, measuredCommitMs);
-
-            await using var latencyCmd = conn.CreateCommand();
-            latencyCmd.CommandText = """
-                UPDATE gate_passages
-                SET total_latency_ms = $totalLatencyMs
-                WHERE passage_id = $passageId;
-                """;
-            latencyCmd.Parameters.AddWithValue("$totalLatencyMs", totalWithCommitMs);
-            latencyCmd.Parameters.AddWithValue("$passageId", passageIdText);
-            await latencyCmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
