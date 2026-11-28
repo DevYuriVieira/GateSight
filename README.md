@@ -57,8 +57,8 @@ GateSight.sln
 ├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
 ├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # 80 tests: domain, inference primitives, retry policy, concurrent L1 swaps
-    ├── GateSight.IntegrationTests/  # 7 tests: WAL durability, offline restart, 503 retries, API/SSE & ParkMesh
+    ├── GateSight.UnitTests/         # 128 tests: unit/component, Black-Box (EP/BVA/Decision Table/State), White-Box branches
+    ├── GateSight.IntegrationTests/  # 27 tests: integration, system, acceptance (UAT), non-functional SLA/security, regression
     └── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
 ```
 
@@ -93,6 +93,19 @@ Measured with **BenchmarkDotNet v0.14.0** (`[MemoryDiagnoser]`) on **.NET 10.0.1
 ```bash
 dotnet build GateSight.sln
 dotnet test GateSight.sln
+```
+
+Run targeted ISTQB test slices via xUnit traits (see [docs/TESTING-STRATEGY-AND-MATRIX.md](docs/TESTING-STRATEGY-AND-MATRIX.md)):
+
+```bash
+dotnet test GateSight.sln --filter "TestLevel=Unit"
+dotnet test GateSight.sln --filter "TestLevel=Integration"
+dotnet test GateSight.sln --filter "TestLevel=System"
+dotnet test GateSight.sln --filter "TestLevel=Acceptance"
+dotnet test GateSight.sln --filter "TestType=NonFunctional"
+dotnet test GateSight.sln --filter "TestType=Confirmation|TestType=Regression|TestType=Maintenance"
+dotnet test GateSight.sln --filter "TestTechnique=BlackBox"
+dotnet test GateSight.sln --filter "TestTechnique=WhiteBox"
 ```
 
 ### Run Edge API & Visual Console
@@ -137,4 +150,5 @@ dotnet run --project tests/GateSight.Benchmarks/GateSight.Benchmarks.csproj -c R
 | [docs/API-CONTRACTS-AND-INTEGRATION.md](docs/API-CONTRACTS-AND-INTEGRATION.md) | REST contracts, SSE event catalog, `ParkMesh` adapter mapping, and visual console spec. |
 | [docs/ADRS.md](docs/ADRS.md) | Architectural Decision Records (`ADR-001` to `ADR-007`). |
 | [docs/ROADMAP-AND-TESTING.md](docs/ROADMAP-AND-TESTING.md) | 3-phase execution plan, test strategy, and OpenTelemetry metrics catalog. |
+| [docs/TESTING-STRATEGY-AND-MATRIX.md](docs/TESTING-STRATEGY-AND-MATRIX.md) | Full ISTQB test pyramid, trait filters, traceability matrix, and code coverage baseline. |
 | [docs/BENCHMARKS-PHASE1.md](docs/BENCHMARKS-PHASE1.md) | Measured BenchmarkDotNet latency and allocation report. |
