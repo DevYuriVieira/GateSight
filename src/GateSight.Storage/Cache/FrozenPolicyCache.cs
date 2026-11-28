@@ -86,6 +86,11 @@ public sealed class FrozenPolicyCache : IPolicyCache
         lock (_writeLock)
         {
             var current = Volatile.Read(ref _snapshot);
+            if (current.TryGetValue(key, out var existing) && existing.Version > normalizedPolicy.Version)
+            {
+                return;
+            }
+
             var builder = new Dictionary<string, PlatePolicy>(current.Count + 1, StringComparer.Ordinal);
             foreach (var entry in current)
             {

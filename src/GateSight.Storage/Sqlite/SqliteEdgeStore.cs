@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using GateSight.Application.Abstractions;
 using GateSight.Domain.Decisions;
@@ -69,9 +70,12 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
         return list;
     }
 
-    public async Task UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default)
+    public async Task<PlatePolicy> UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(policy);
+
+        var normalizedPlate = policy.Plate.Trim().ToUpperInvariant();
+        var updatedAt = policy.UpdatedAtUtc == default ? DateTimeOffset.UtcNow : policy.UpdatedAtUtc;
 
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -87,11 +91,11 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                     owner_label     = excluded.owner_label,
                     valid_until_utc = excluded.valid_until_utc,
                     version         = plate_policies.version + 1,
-                    updated_at_utc  = excluded.updated_at_utc;
+                    updated_at_utc  = excluded.updated_at_utc
+                RETURNING version;
                 """;
 
-            var updatedAt = policy.UpdatedAtUtc == default ? DateTimeOffset.UtcNow : policy.UpdatedAtUtc;
-            cmd.Parameters.AddWithValue("$plate", policy.Plate.Trim().ToUpperInvariant());
+            cmd.Parameters.AddWithValue("$plate", normalizedPlate);
             cmd.Parameters.AddWithValue("$accessRule", policy.AccessRule.ToString());
             cmd.Parameters.AddWithValue("$vehicleType", policy.VehicleType.ToString());
             cmd.Parameters.AddWithValue("$ownerLabel", (object?)policy.OwnerLabel ?? DBNull.Value);
@@ -99,7 +103,15 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
             cmd.Parameters.AddWithValue("$version", Math.Max(1, policy.Version));
             cmd.Parameters.AddWithValue("$updatedAtUtc", FormatUtc(updatedAt));
 
-            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            var result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            var persistedVersion = Convert.ToInt32(result, CultureInfo.InvariantCulture);
+
+            return policy with
+            {
+                Plate = normalizedPlate,
+                Version = persistedVersion,
+                UpdatedAtUtc = updatedAt
+            };
         }
         finally
         {
@@ -206,86 +218,107 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
     {
         ArgumentNullException.ThrowIfNull(passage);
 
+        var commitStart = Stopwatch.GetTimestamp();
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var passageIdText = passage.PassageId.ToString("D");
 
-            try
+            await using (var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
             {
-                await using (var passageCmd = conn.CreateCommand())
+                try
                 {
-                    passageCmd.Transaction = tx;
-                    passageCmd.CommandText = """
-                        INSERT INTO gate_passages (
-                            passage_id, gate_id, plate, plate_format, vehicle_type, decision,
-                            confidence, votes_count, offline_mode,
-                            preprocess_ms, detect_ms, ocr_ms, decision_ms, total_latency_ms,
-                            captured_at_utc)
-                        VALUES (
-                            $passageId, $gateId, $plate, $plateFormat, $vehicleType, $decision,
-                            $confidence, $votesCount, $offlineMode,
-                            $preprocessMs, $detectMs, $ocrMs, $decisionMs, $totalLatencyMs,
-                            $capturedAtUtc);
-                        """;
+                    await using (var passageCmd = conn.CreateCommand())
+                    {
+                        passageCmd.Transaction = tx;
+                        passageCmd.CommandText = """
+                            INSERT INTO gate_passages (
+                                passage_id, gate_id, plate, plate_format, vehicle_type, decision,
+                                confidence, votes_count, offline_mode,
+                                preprocess_ms, detect_ms, ocr_ms, decision_ms, total_latency_ms,
+                                captured_at_utc)
+                            VALUES (
+                                $passageId, $gateId, $plate, $plateFormat, $vehicleType, $decision,
+                                $confidence, $votesCount, $offlineMode,
+                                $preprocessMs, $detectMs, $ocrMs, $decisionMs, $totalLatencyMs,
+                                $capturedAtUtc);
+                            """;
 
-                    passageCmd.Parameters.AddWithValue("$passageId", passage.PassageId.ToString("D"));
-                    passageCmd.Parameters.AddWithValue("$gateId", passage.GateId);
-                    passageCmd.Parameters.AddWithValue("$plate", passage.Plate);
-                    passageCmd.Parameters.AddWithValue("$plateFormat", passage.PlateFormat.ToString());
-                    passageCmd.Parameters.AddWithValue("$vehicleType", passage.VehicleType.ToString());
-                    passageCmd.Parameters.AddWithValue("$decision", passage.Decision.ToString());
-                    passageCmd.Parameters.AddWithValue("$confidence", passage.Confidence);
-                    passageCmd.Parameters.AddWithValue("$votesCount", passage.VotesCount);
-                    passageCmd.Parameters.AddWithValue("$offlineMode", passage.OfflineMode ? 1 : 0);
-                    passageCmd.Parameters.AddWithValue("$preprocessMs", passage.StageTimings.PreprocessMs);
-                    passageCmd.Parameters.AddWithValue("$detectMs", passage.StageTimings.DetectMs);
-                    passageCmd.Parameters.AddWithValue("$ocrMs", passage.StageTimings.OcrMs);
-                    passageCmd.Parameters.AddWithValue("$decisionMs", passage.StageTimings.ConsensusAndDecisionMs);
-                    passageCmd.Parameters.AddWithValue("$totalLatencyMs", passage.StageTimings.TotalMs);
-                    passageCmd.Parameters.AddWithValue("$capturedAtUtc", FormatUtc(passage.CapturedAtUtc));
+                        passageCmd.Parameters.AddWithValue("$passageId", passageIdText);
+                        passageCmd.Parameters.AddWithValue("$gateId", passage.GateId);
+                        passageCmd.Parameters.AddWithValue("$plate", passage.Plate);
+                        passageCmd.Parameters.AddWithValue("$plateFormat", passage.PlateFormat.ToString());
+                        passageCmd.Parameters.AddWithValue("$vehicleType", passage.VehicleType.ToString());
+                        passageCmd.Parameters.AddWithValue("$decision", passage.Decision.ToString());
+                        passageCmd.Parameters.AddWithValue("$confidence", passage.Confidence);
+                        passageCmd.Parameters.AddWithValue("$votesCount", passage.VotesCount);
+                        passageCmd.Parameters.AddWithValue("$offlineMode", passage.OfflineMode ? 1 : 0);
+                        passageCmd.Parameters.AddWithValue("$preprocessMs", passage.StageTimings.PreprocessMs);
+                        passageCmd.Parameters.AddWithValue("$detectMs", passage.StageTimings.DetectMs);
+                        passageCmd.Parameters.AddWithValue("$ocrMs", passage.StageTimings.OcrMs);
+                        passageCmd.Parameters.AddWithValue("$decisionMs", passage.StageTimings.ConsensusAndDecisionMs);
+                        passageCmd.Parameters.AddWithValue("$totalLatencyMs", passage.StageTimings.TotalMs);
+                        passageCmd.Parameters.AddWithValue("$capturedAtUtc", FormatUtc(passage.CapturedAtUtc));
 
-                    await passageCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        await passageCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (outboxMessage is not null)
+                    {
+                        await using var outboxCmd = conn.CreateCommand();
+                        outboxCmd.Transaction = tx;
+                        outboxCmd.CommandText = """
+                            INSERT INTO outbox_events (
+                                event_id, idempotency_key, event_type, payload_json,
+                                status, attempt_count, max_attempts, next_attempt_utc,
+                                last_error, created_at_utc, sent_at_utc)
+                            VALUES (
+                                $eventId, $idempotencyKey, $eventType, $payloadJson,
+                                $status, $attemptCount, $maxAttempts, $nextAttemptUtc,
+                                $lastError, $createdAtUtc, $sentAtUtc);
+                            """;
+
+                        outboxCmd.Parameters.AddWithValue("$eventId", outboxMessage.EventId.ToString("D"));
+                        outboxCmd.Parameters.AddWithValue("$idempotencyKey", outboxMessage.IdempotencyKey);
+                        outboxCmd.Parameters.AddWithValue("$eventType", outboxMessage.EventType);
+                        outboxCmd.Parameters.AddWithValue("$payloadJson", outboxMessage.PayloadJson);
+                        outboxCmd.Parameters.AddWithValue("$status", outboxMessage.Status.ToString());
+                        outboxCmd.Parameters.AddWithValue("$attemptCount", outboxMessage.AttemptCount);
+                        outboxCmd.Parameters.AddWithValue("$maxAttempts", outboxMessage.MaxAttempts);
+                        outboxCmd.Parameters.AddWithValue("$nextAttemptUtc", FormatUtc(outboxMessage.NextAttemptUtc));
+                        outboxCmd.Parameters.AddWithValue("$lastError", (object?)outboxMessage.LastError ?? DBNull.Value);
+                        outboxCmd.Parameters.AddWithValue("$createdAtUtc", FormatUtc(outboxMessage.CreatedAtUtc));
+                        outboxCmd.Parameters.AddWithValue("$sentAtUtc", outboxMessage.SentAtUtc.HasValue ? FormatUtc(outboxMessage.SentAtUtc.Value) : DBNull.Value);
+
+                        await outboxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
-
-                if (outboxMessage is not null)
+                catch
                 {
-                    await using var outboxCmd = conn.CreateCommand();
-                    outboxCmd.Transaction = tx;
-                    outboxCmd.CommandText = """
-                        INSERT INTO outbox_events (
-                            event_id, idempotency_key, event_type, payload_json,
-                            status, attempt_count, max_attempts, next_attempt_utc,
-                            last_error, created_at_utc, sent_at_utc)
-                        VALUES (
-                            $eventId, $idempotencyKey, $eventType, $payloadJson,
-                            $status, $attemptCount, $maxAttempts, $nextAttemptUtc,
-                            $lastError, $createdAtUtc, $sentAtUtc);
-                        """;
-
-                    outboxCmd.Parameters.AddWithValue("$eventId", outboxMessage.EventId.ToString("D"));
-                    outboxCmd.Parameters.AddWithValue("$idempotencyKey", outboxMessage.IdempotencyKey);
-                    outboxCmd.Parameters.AddWithValue("$eventType", outboxMessage.EventType);
-                    outboxCmd.Parameters.AddWithValue("$payloadJson", outboxMessage.PayloadJson);
-                    outboxCmd.Parameters.AddWithValue("$status", outboxMessage.Status.ToString());
-                    outboxCmd.Parameters.AddWithValue("$attemptCount", outboxMessage.AttemptCount);
-                    outboxCmd.Parameters.AddWithValue("$maxAttempts", outboxMessage.MaxAttempts);
-                    outboxCmd.Parameters.AddWithValue("$nextAttemptUtc", FormatUtc(outboxMessage.NextAttemptUtc));
-                    outboxCmd.Parameters.AddWithValue("$lastError", (object?)outboxMessage.LastError ?? DBNull.Value);
-                    outboxCmd.Parameters.AddWithValue("$createdAtUtc", FormatUtc(outboxMessage.CreatedAtUtc));
-                    outboxCmd.Parameters.AddWithValue("$sentAtUtc", outboxMessage.SentAtUtc.HasValue ? FormatUtc(outboxMessage.SentAtUtc.Value) : DBNull.Value);
-
-                    await outboxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    throw;
                 }
+            }
 
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                throw;
-            }
+            var measuredCommitMs = Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds;
+            var totalWithCommitMs = passage.StageTimings.PreprocessMs +
+                                    passage.StageTimings.DetectMs +
+                                    passage.StageTimings.OcrMs +
+                                    passage.StageTimings.ConsensusAndDecisionMs +
+                                    Math.Max(passage.StageTimings.SqliteCommitMs, measuredCommitMs);
+
+            await using var latencyCmd = conn.CreateCommand();
+            latencyCmd.CommandText = """
+                UPDATE gate_passages
+                SET total_latency_ms = $totalLatencyMs
+                WHERE passage_id = $passageId;
+                """;
+            latencyCmd.Parameters.AddWithValue("$totalLatencyMs", totalWithCommitMs);
+            latencyCmd.Parameters.AddWithValue("$passageId", passageIdText);
+            await latencyCmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
@@ -548,14 +581,15 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
 
     public async Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(
         DateTimeOffset olderThanUtc,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? passagesOlderThanUtc = null)
     {
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var conn = await GetOrOpenWriterConnectionAsync(configureWalMode: false, cancellationToken).ConfigureAwait(false);
 
-            int deleted;
+            int deletedOutbox;
             await using (var deleteCmd = conn.CreateCommand())
             {
                 deleteCmd.CommandText = """
@@ -563,7 +597,19 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                     WHERE status = 'Sent' AND sent_at_utc IS NOT NULL AND sent_at_utc < $cutoff;
                     """;
                 deleteCmd.Parameters.AddWithValue("$cutoff", FormatUtc(olderThanUtc));
-                deleted = await deleteCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                deletedOutbox = await deleteCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            var deletedPassages = 0;
+            if (passagesOlderThanUtc.HasValue)
+            {
+                await using var passageDeleteCmd = conn.CreateCommand();
+                passageDeleteCmd.CommandText = """
+                    DELETE FROM gate_passages
+                    WHERE captured_at_utc < $passageCutoff;
+                    """;
+                passageDeleteCmd.Parameters.AddWithValue("$passageCutoff", FormatUtc(passagesOlderThanUtc.Value));
+                deletedPassages = await passageDeleteCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             await using (var ckptCmd = conn.CreateCommand())
@@ -572,7 +618,7 @@ public sealed class SqliteEdgeStore : IEdgeStorage, IDisposable
                 await ckptCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            return new RetentionCleanupResult(deleted, CheckpointExecuted: true);
+            return new RetentionCleanupResult(deletedOutbox, CheckpointExecuted: true, DeletedPassageRows: deletedPassages);
         }
         finally
         {

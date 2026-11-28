@@ -98,12 +98,11 @@ public sealed class OutboxSyncService : IDisposable
 
             if (_networkFaultToggle.IsOfflineSimulated)
             {
-                // Keep simulated outages pending without exhausting max_attempts so reconnect drains 100% of queued events.
-                var delay = _retryPolicy.ComputeDelay(Math.Max(1, message.AttemptCount + 1));
+                // Defer to MaxDelay without incrementing AttemptCount so offline outages neither exhaust retries nor cause per-second write churn.
                 await _storage.MarkOutboxRetryAsync(
                     message.EventId,
                     message.AttemptCount,
-                    _timeProvider.GetUtcNow() + delay,
+                    _timeProvider.GetUtcNow() + _retryPolicy.MaxDelay,
                     "SimulatedNetworkOutage",
                     cancellationToken).ConfigureAwait(false);
                 deferredOffline++;

@@ -28,6 +28,8 @@ public sealed class SyncRetryPolicy
         }
     }
 
+    public TimeSpan MaxDelay => _maxDelay;
+
     public TimeSpan ComputeDelay(int attemptNumber)
     {
         var exponent = Math.Clamp(attemptNumber - 1, 0, 10);

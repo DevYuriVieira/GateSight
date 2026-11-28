@@ -20,14 +20,17 @@ public sealed record GatePassageRecord(
 
 public readonly record struct OutboxCounts(int Pending, int Sent, int DeadLetter);
 
-public readonly record struct RetentionCleanupResult(int DeletedSentOutboxRows, bool CheckpointExecuted);
+public readonly record struct RetentionCleanupResult(
+    int DeletedSentOutboxRows,
+    bool CheckpointExecuted,
+    int DeletedPassageRows = 0);
 
 public interface IEdgeStorage
 {
     Task InitializeAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<PlatePolicy>> LoadPoliciesAsync(CancellationToken cancellationToken = default);
-    Task UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default);
+    Task<PlatePolicy> UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default);
     Task<int> BulkUpsertPoliciesAsync(IReadOnlyList<PlatePolicy> policies, CancellationToken cancellationToken = default);
     Task<bool> DeletePolicyAsync(string normalizedPlate, CancellationToken cancellationToken = default);
 
@@ -71,5 +74,6 @@ public interface IEdgeStorage
 
     Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(
         DateTimeOffset olderThanUtc,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? passagesOlderThanUtc = null);
 }
