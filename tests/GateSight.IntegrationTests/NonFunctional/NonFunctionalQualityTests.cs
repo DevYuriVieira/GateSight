@@ -140,6 +140,10 @@ public sealed class NonFunctionalQualityTests : IDisposable
 
         HttpResponseMessage[] unauthorizedResponses =
         [
+            await client.PostAsJsonAsync("/api/gate/frames", new { gateId = "G1", plateHint = "ABC1D23" }),
+            await client.PostAsJsonAsync("/api/gate/frames/async", new { gateId = "G1", plateHint = "ABC1D23" }),
+            await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new { gateId = "G1", plate = "ABC1D23", frameCount = 3 }),
+            await client.PostAsJsonAsync("/api/gate/simulate/burst", new { gateId = "G1", vehicleCount = 2 }),
             await client.PutAsJsonAsync("/api/policies/NEW1A23", new { accessRule = "Authorized" }),
             await client.DeleteAsync("/api/policies/ABC1D23"),
             await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = true }),
@@ -152,6 +156,38 @@ public sealed class NonFunctionalQualityTests : IDisposable
             Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
             Assert.Equal("application/problem+json", res.Content.Headers.ContentType?.MediaType);
         }
+
+        using var overflowReq = new HttpRequestMessage(HttpMethod.Post, "/api/gate/frames")
+        {
+            Content = JsonContent.Create(new
+            {
+                gateId = "G1",
+                rgb24Base64 = Convert.ToBase64String(new byte[16]),
+                width = 50_000,
+                height = 50_000
+            })
+        };
+        overflowReq.Headers.Add("X-Api-Key", "prod-edge-key-99");
+        var overflowRes = await client.SendAsync(overflowReq);
+        Assert.Equal(HttpStatusCode.BadRequest, overflowRes.StatusCode);
+
+        using var badGateReq = new HttpRequestMessage(HttpMethod.Post, "/api/gate/simulate/vehicle")
+        {
+            Content = JsonContent.Create(new { gateId = new string('X', 80), plate = "ABC1D23", frameCount = 3 })
+        };
+        badGateReq.Headers.Add("X-Api-Key", "prod-edge-key-99");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(badGateReq)).StatusCode);
+
+        using var longOwnerReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/ABC1D23")
+        {
+            Content = JsonContent.Create(new { accessRule = "Authorized", ownerLabel = new string('A', 200) })
+        };
+        longOwnerReq.Headers.Add("X-Api-Key", "prod-edge-key-99");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(longOwnerReq)).StatusCode);
+
+        var appJs = await (await client.GetAsync("/app.js")).Content.ReadAsStringAsync();
+        Assert.Contains("function escapeHtml", appJs);
+        Assert.DoesNotContain("${p.ownerLabel ||", appJs);
 
         using var sqliReq = new HttpRequestMessage(HttpMethod.Put, "/api/policies/'; DROP TABLE plate_policies; --")
         {
@@ -191,7 +227,9 @@ public sealed class NonFunctionalQualityTests : IDisposable
         var body = await metricsRes.Content.ReadAsStringAsync();
         Assert.Contains("# TYPE gatesight_decisions_total counter", body);
         Assert.Contains("# TYPE gatesight_outbox_pending gauge", body);
-        Assert.Contains("gatesight_pipeline_total_duration_ms", body);
+        Assert.Contains("gatesight_pipeline_total_duration_ms_bucket", body);
+        Assert.Contains("gatesight_pipeline_stage_duration_ms_bucket", body);
+        Assert.DoesNotContain("_ms_milliseconds_bucket", body);
     }
 
     private WebApplicationFactory<Program> CreateFactory(string? apiKey = null) =>

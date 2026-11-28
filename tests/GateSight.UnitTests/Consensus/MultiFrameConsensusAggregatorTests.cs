@@ -181,4 +181,51 @@ public sealed class MultiFrameConsensusAggregatorTests
         Assert.Equal(1, Assert.Single(aggregator.GetActiveCandidates("GATE-S2")).Votes);
         Assert.Equal(2, Assert.Single(aggregator.GetActiveCandidates("GATE-N1")).Votes);
     }
+
+    [Fact]
+    public void Observe_FutureSkewedTimestamp_ClampsToWallClockWithoutBlindingSubsequentFrames()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero));
+        var aggregator = new MultiFrameConsensusAggregator(new ConsensusOptions { MaxClockSkewMs = 2000 }, time);
+
+        var skewedObs = new FrameObservation(
+            "GATE-SKEW",
+            "ABC1D28",
+            PlateFormat.Mercosul,
+            0.80,
+            default,
+            time.GetUtcNow().AddMinutes(10),
+            IsValid: true);
+        Assert.Equal(ConsensusStatus.Pending, aggregator.Observe(in skewedObs).Status);
+
+        time.Advance(TimeSpan.FromMilliseconds(50));
+        Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-SKEW", "ABC1D23", PlateFormat.Mercosul, 0.92).Status);
+
+        time.Advance(TimeSpan.FromMilliseconds(50));
+        Assert.Equal(ConsensusStatus.Pending, aggregator.Observe("GATE-SKEW", "ABC1D23", PlateFormat.Mercosul, 0.92).Status);
+
+        time.Advance(TimeSpan.FromMilliseconds(50));
+        var reached = aggregator.Observe("GATE-SKEW", "ABC1D23", PlateFormat.Mercosul, 0.92);
+        Assert.Equal(ConsensusStatus.Reached, reached.Status);
+        Assert.Equal("ABC1D23", reached.WinningPlate);
+    }
+
+    [Fact]
+    public void Observe_ExceedingMaxTrackedGates_EvictsLeastActiveGatesAndRejectsOversizedGateId()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero));
+        var aggregator = new MultiFrameConsensusAggregator(new ConsensusOptions { MaxTrackedGates = 4 }, time);
+
+        for (var i = 0; i < 12; i++)
+        {
+            aggregator.Observe($"GATE-{i}", "ABC1D23", PlateFormat.Mercosul, 0.90);
+            time.Advance(TimeSpan.FromMilliseconds(10));
+        }
+
+        Assert.True(aggregator.TrackedGateCount <= 4);
+
+        var oversizedGateId = new string('G', MultiFrameConsensusAggregator.MaxGateIdLength + 1);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            aggregator.Observe(oversizedGateId, "ABC1D23", PlateFormat.Mercosul, 0.90));
+    }
 }

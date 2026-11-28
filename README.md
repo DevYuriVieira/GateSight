@@ -60,8 +60,8 @@ GateSight.sln
 ├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
 ├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # 136 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
-    ├── GateSight.IntegrationTests/  # 37 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
+    ├── GateSight.UnitTests/         # 139 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
+    ├── GateSight.IntegrationTests/  # 38 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
     ├── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
     └── k6/                          # k6 smoke, load, 40-VU spike, and offline-WAL chaos scripts
 ```

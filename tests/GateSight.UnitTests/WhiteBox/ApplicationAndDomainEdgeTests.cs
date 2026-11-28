@@ -202,7 +202,7 @@ public sealed class ApplicationAndDomainEdgeTests
 
         public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<PlatePolicy>> LoadPoliciesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<PlatePolicy>>([]);
-        public Task UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<PlatePolicy> UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default) => Task.FromResult(policy);
         public Task<int> BulkUpsertPoliciesAsync(IReadOnlyList<PlatePolicy> policies, CancellationToken cancellationToken = default) => Task.FromResult(policies.Count);
         public Task<bool> DeletePolicyAsync(string normalizedPlate, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task RecordPassageAndOutboxAsync(GatePassageRecord passage, OutboxMessage? outboxMessage, CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -223,7 +223,10 @@ public sealed class ApplicationAndDomainEdgeTests
         }
         public Task<int> ResetPendingAttemptsToNowAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(due.Count);
         public Task<int> ReplayDeadLettersAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(0);
-        public Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default) =>
+        public Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(
+            DateTimeOffset olderThanUtc,
+            CancellationToken cancellationToken = default,
+            DateTimeOffset? passagesOlderThanUtc = null) =>
             Task.FromResult(new RetentionCleanupResult(0, false));
     }
 }

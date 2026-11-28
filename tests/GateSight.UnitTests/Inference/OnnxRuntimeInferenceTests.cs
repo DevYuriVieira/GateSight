@@ -166,6 +166,42 @@ public sealed class OnnxRuntimeInferenceTests : IDisposable
     }
 
     [Fact]
+    [Trait("TestLevel", "Integration")]
+    public async Task OnnxPoolAndEngine_SafeInFlightDisposeMissingOcrCleanupAndOverflowGuard_WorkSafely()
+    {
+        var modelPath = Path.Combine(_tempDir, "inflight.onnx");
+        await File.WriteAllBytesAsync(modelPath, MinimalOnnxModelBuilder.BuildConstantOutputModel(
+            "images", [1, 3, 8, 8],
+            "output0", [1, 1, 5],
+            [0.5f, 0.5f, 0.2f, 0.2f, 0.9f]));
+
+        var pool = new OnnxSessionPool(modelPath, poolSize: 1, intraOpNumThreads: 1);
+        var rented = await pool.RentAsync();
+
+        pool.Dispose();
+        Assert.NotNull(rented.Session.InputMetadata);
+
+        rented.Dispose();
+        rented.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await pool.RentAsync());
+
+        Assert.ThrowsAny<Exception>(() => new OnnxAnprEngine(new OnnxInferenceOptions
+        {
+            DetectorModelPath = modelPath,
+            OcrModelPath = Path.Combine(_tempDir, "missing-ocr.onnx"),
+            SessionPoolSize = 1
+        }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            GateSight.Inference.Preprocessing.RgbToTensorPreprocessor.RentAndConvert(
+                new byte[16],
+                sourceWidth: 50_000,
+                sourceHeight: 50_000,
+                targetWidth: 32,
+                targetHeight: 32));
+    }
+
+    [Fact]
     [Trait("TestLevel", "Unit")]
     public async Task DeterministicAnprEngineAndPngEncoder_CoverMissingHintDigitConfusionAndValidPngChunks()
     {

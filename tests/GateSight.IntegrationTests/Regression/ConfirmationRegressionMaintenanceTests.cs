@@ -71,13 +71,27 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         var unauth = await client.PostAsJsonAsync("/api/sync/network-mode", new { offline = true });
         Assert.Equal(HttpStatusCode.Unauthorized, unauth.StatusCode);
 
-        var openVisitor = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
+        var unauthGate = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
         {
             gateId = "GATE-CONF",
             plate = "NEW8B44",
             frameCount = 3,
             includeImageDataUrl = false
         });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthGate.StatusCode);
+
+        using var authGateReq = new HttpRequestMessage(HttpMethod.Post, "/api/gate/simulate/vehicle")
+        {
+            Content = JsonContent.Create(new
+            {
+                gateId = "GATE-CONF",
+                plate = "NEW8B44",
+                frameCount = 3,
+                includeImageDataUrl = false
+            })
+        };
+        authGateReq.Headers.Add("X-Api-Key", "override-key");
+        var openVisitor = await client.SendAsync(authGateReq);
         var json = await openVisitor.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Allow", json.GetProperty("decision").GetString());
         Assert.Equal("OpenVisitorMode", json.GetProperty("reason").GetString());
@@ -271,12 +285,48 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
             new GatePassageRecord(dlqPassage, "G1", "DDD4D44", PlateFormat.Mercosul, VehicleType.Standard, DecisionOutcome.Allow, 0.95, 3, false, default, oldSentTime),
             new OutboxMessage(dlqEvent, $"G1:{dlqPassage:D}", "VehicleAdmitted", "{}", OutboxStatus.DeadLetter, 10, 10, oldSentTime, "HTTP 400", oldSentTime, null));
 
-        var cleanup = await store.CleanupSentOutboxAndCheckpointAsync(now.AddDays(-7));
+        var cleanup = await store.CleanupSentOutboxAndCheckpointAsync(
+            olderThanUtc: now.AddDays(-7),
+            passagesOlderThanUtc: now.AddDays(-5));
         Assert.Equal(1, cleanup.DeletedSentOutboxRows);
+        Assert.Equal(3, cleanup.DeletedPassageRows);
         Assert.True(cleanup.CheckpointExecuted);
 
         var counts = await store.GetOutboxCountsAsync();
         Assert.Equal(new OutboxCounts(Pending: 1, Sent: 1, DeadLetter: 1), counts);
+        Assert.Single(await store.GetRecentPassagesAsync());
+    }
+
+    [Fact]
+    [Trait("TestType", "Regression")]
+    [Trait("TestTechnique", "WhiteBox")]
+    public async Task REG03_PersistedSqliteCommitLatencyAtomicPolicyVersionAndNormalizedDelete_RemainConsistent()
+    {
+        using var factory = CreateFactory(seedDemo: true);
+        using var client = factory.CreateClient();
+
+        var sim = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
+        {
+            gateId = "GATE-LAT",
+            plate = "ABC1D23",
+            frameCount = 3,
+            includeImageDataUrl = false
+        });
+        Assert.Equal(HttpStatusCode.OK, sim.StatusCode);
+
+        var passagesJson = await client.GetFromJsonAsync<JsonElement>("/api/gate/passages?limit=5");
+        var firstPassage = passagesJson.GetProperty("items")[0];
+        var timings = firstPassage.GetProperty("stageTimings");
+        Assert.True(timings.GetProperty("sqliteCommitMs").GetDouble() > 0.0);
+        Assert.True(timings.GetProperty("totalMs").GetDouble() > timings.GetProperty("preprocessMs").GetDouble());
+
+        var put1 = await client.PutAsJsonAsync("/api/policies/VER1A23", new { accessRule = "Authorized", ownerLabel = "<script>alert(1)</script>" });
+        var put2 = await client.PutAsJsonAsync("/api/policies/VER1A23", new { accessRule = "Vip", ownerLabel = "Updated" });
+        Assert.Equal(1, (await put1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt32());
+        Assert.Equal(2, (await put2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt32());
+
+        var delFormatted = await client.DeleteAsync("/api/policies/VER%201A23");
+        Assert.Equal(HttpStatusCode.NoContent, delFormatted.StatusCode);
     }
 
     private SqliteEdgeStore CreateStore() =>

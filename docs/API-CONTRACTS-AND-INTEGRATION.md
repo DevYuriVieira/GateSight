@@ -2,16 +2,16 @@
 
 ## 1. Minimal APIs (REST + RFC 9457 `ProblemDetails`)
 
-All error responses return `application/problem+json` (RFC 9457) including a `traceId` extension field. Administrative and sync endpoints (`PUT/DELETE /api/policies/*`, `POST /api/sync/*`) enforce `X-Api-Key` when `Security:ApiKey` is configured.
+All error responses return `application/problem+json` (RFC 9457) including a `traceId` extension field. All state-mutating and actuation endpoints (`POST /api/gate/*`, `POST/PUT/DELETE /api/policies/*`, `POST /api/sync/*`) enforce `X-Api-Key` when `Security:ApiKey` is configured. Frame dimensions are capped at `4096×4096`, `gateId` at `64` ASCII identifier characters, and `ownerLabel` at `128` characters.
 
 ### 1.1. Gate Frame Processing & Simulation
 
 | Method | Route | Description | Responses |
 | :---: | :--- | :--- | :---: |
-| `POST` | `/api/gate/frames` | Processes a single frame (`rgb24Base64` or `plateHint`) synchronously through the ANPR pipeline. | `200` / `400` |
-| `POST` | `/api/gate/frames/async` | Enqueues a frame into `FrameIngestionChannel` (`BoundedChannel(DropOldest)`) for background processing by `FrameConsumerWorker`. | `202` / `400` |
-| `POST` | `/api/gate/simulate/vehicle` | Generates a realistic `N`-frame burst (with optional blur and OCR confusion) and runs the full edge pipeline. | `200` / `400` |
-| `POST` | `/api/gate/simulate/burst` | Simulates `1..30` sequential mixed vehicles for live telemetry benchmarking. | `200` / `400` |
+| `POST` | `/api/gate/frames` | Processes a single frame (`rgb24Base64` or `plateHint`) synchronously through the ANPR pipeline. | `200` / `400` / `401` |
+| `POST` | `/api/gate/frames/async` | Enqueues a frame into `FrameIngestionChannel` (`BoundedChannel(DropOldest)`) for background processing by `FrameConsumerWorker`. | `202` / `400` / `401` |
+| `POST` | `/api/gate/simulate/vehicle` | Generates a realistic `N`-frame burst (with optional blur and OCR confusion) and runs the full edge pipeline. | `200` / `400` / `401` |
+| `POST` | `/api/gate/simulate/burst` | Simulates `1..30` sequential mixed vehicles for live telemetry benchmarking. | `200` / `400` / `401` |
 | `GET` | `/api/gate/state` | Returns current barrier state, provider mode, offline flag, outbox counters, recent passages, and rolling P50/P95/P99 latency. | `200` |
 | `GET` | `/api/gate/passages?limit=50` | Lists persisted passages from SQLite `WAL`. | `200` |
 | `GET` | `/api/gate/stream` | Real-time Server-Sent Events (`text/event-stream`) feed. | `200` |

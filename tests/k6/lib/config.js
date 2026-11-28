@@ -10,7 +10,7 @@ export const edgeAllowedTotal = new Counter('gatesight_edge_allowed_total');
 export const edgeDeniedTotal = new Counter('gatesight_edge_denied_total');
 export const edgeDebouncedTotal = new Counter('gatesight_edge_debounced_total');
 
-export function jsonHeaders(includeApiKey = false) {
+export function jsonHeaders(includeApiKey = true) {
   const headers = { 'Content-Type': 'application/json' };
   if (includeApiKey && API_KEY) {
     headers['X-Api-Key'] = API_KEY;
@@ -26,7 +26,7 @@ export function buildUniqueMercosulPlate(vu, iter) {
   const l1 = LETTERS[Math.floor(n / 1000) % 26];
   const l2 = LETTERS[(vu + iter) % 26];
   const d3 = String(Math.floor(n / 100) % 10);
-  const l4 = LETTERS[Math.floor(n / 10) % 26];
+  const l4 = LETTERS[Math.floor(n / 26) % 26];
   const d5 = String(Math.floor(n / 10) % 10);
   const d6 = String(n % 10);
   return `${l0}${l1}${l2}${d3}${l4}${d5}${d6}`;

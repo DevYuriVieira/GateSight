@@ -6,9 +6,9 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 ## 1. Execution Summary (Verified Baseline)
 
-- **Total automated .NET tests:** **173 / 173 passing** (`0` skipped, `0` failed)
-  - `GateSight.UnitTests`: **136** tests
-  - `GateSight.IntegrationTests`: **37** tests
+- **Total automated .NET tests:** **177 / 177 passing** (`0` skipped, `0` failed)
+  - `GateSight.UnitTests`: **139** tests
+  - `GateSight.IntegrationTests`: **38** tests
 - **Code coverage (`coverlet.collector`, XPlat Cobertura):**
   - `GateSight.Storage`: **98.0% line / 91.2% branch**
   - `GateSight.Domain`: **94.0% line / 92.6% branch**

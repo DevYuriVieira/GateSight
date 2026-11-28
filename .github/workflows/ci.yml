@@ -25,15 +25,20 @@ jobs:
       - name: Build (Release, warnings as errors)
         run: dotnet build GateSight.sln --no-restore -c Release
 
-      - name: Run Unit & Black-Box / White-Box tests
-        run: dotnet test GateSight.sln --no-build -c Release --filter "TestLevel=Unit" --verbosity normal
+      - name: Run Unit & Black-Box / White-Box tests with Coverage
+        run: >
+          dotnet test GateSight.sln --no-build -c Release
+          --filter "TestLevel=Unit"
+          --collect:"XPlat Code Coverage"
+          --results-directory TestResults/Unit
+          --verbosity normal
 
       - name: Run Integration, System, Acceptance & Regression tests with Coverage
         run: >
           dotnet test GateSight.sln --no-build -c Release
           --filter "TestLevel!=Unit"
           --collect:"XPlat Code Coverage"
-          --results-directory TestResults
+          --results-directory TestResults/Integration
           --verbosity normal
 
       - name: Upload coverage artifacts
