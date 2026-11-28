@@ -57,9 +57,10 @@ GateSight.sln
 ├── web/                         # Zero-build visual simulator (HTML5 Canvas + SSE telemetry)
 ├── models/                      # Plug-and-play local ONNX models directory
 └── tests/
-    ├── GateSight.UnitTests/         # 128 tests: unit/component, Black-Box (EP/BVA/Decision Table/State), White-Box branches
-    ├── GateSight.IntegrationTests/  # 27 tests: integration, system, acceptance (UAT), non-functional SLA/security, regression
-    └── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
+    ├── GateSight.UnitTests/         # 135 tests: unit/component, real ONNX Runtime, Black-Box (EP/BVA/DT/State), White-Box
+    ├── GateSight.IntegrationTests/  # 33 tests: integration, system, acceptance (UAT), smoke, contract, chaos, NFR, regression
+    ├── GateSight.Benchmarks/        # BenchmarkDotNet latency and allocation suite
+    └── k6/                          # k6 smoke, load, 40-VU spike, and offline-WAL chaos scripts
 ```
 
 ---
@@ -102,10 +103,22 @@ dotnet test GateSight.sln --filter "TestLevel=Unit"
 dotnet test GateSight.sln --filter "TestLevel=Integration"
 dotnet test GateSight.sln --filter "TestLevel=System"
 dotnet test GateSight.sln --filter "TestLevel=Acceptance"
+dotnet test GateSight.sln --filter "TestType=Smoke|TestType=Contract"
 dotnet test GateSight.sln --filter "TestType=NonFunctional"
 dotnet test GateSight.sln --filter "TestType=Confirmation|TestType=Regression|TestType=Maintenance"
 dotnet test GateSight.sln --filter "TestTechnique=BlackBox"
 dotnet test GateSight.sln --filter "TestTechnique=WhiteBox"
+```
+
+### Run k6 Load, Stress & Offline-Chaos Tests
+
+With `GateSight.Edge.Api` running on `http://localhost:5250` (see [tests/k6/README.md](tests/k6/README.md)):
+
+```bash
+k6 run tests/k6/smoke.js
+k6 run tests/k6/load.js
+k6 run tests/k6/stress-and-spike.js
+k6 run tests/k6/offline-chaos.js
 ```
 
 ### Run Edge API & Visual Console

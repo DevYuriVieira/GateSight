@@ -1,20 +1,20 @@
 # GateSight — Testing Strategy & ISTQB Traceability Matrix
 
-GateSight structures its automated test suite along three orthogonal ISTQB xUnit traits (`TestLevel`, `TestType`, and `TestTechnique`) so every test level, quality attribute, and design technique is independently executable in CI and local development.
+GateSight structures its automated test suite along three orthogonal ISTQB xUnit traits (`TestLevel`, `TestType`, and `TestTechnique`) plus a dedicated **k6** performance, stress, and offline-chaos suite in `tests/k6/`.
 
 ---
 
 ## 1. Execution Summary (Verified Baseline)
 
-- **Total automated tests:** **155 / 155 passing** (`0` skipped, `0` failed)
-  - `GateSight.UnitTests`: **128** tests
-  - `GateSight.IntegrationTests`: **27** tests
+- **Total automated .NET tests:** **168 / 168 passing** (`0` skipped, `0` failed)
+  - `GateSight.UnitTests`: **135** tests
+  - `GateSight.IntegrationTests`: **33** tests
 - **Code coverage (`coverlet.collector`, XPlat Cobertura):**
-  - `GateSight.Storage`: **98.0% line / 92.3% branch**
-  - `GateSight.Domain`: **92.6% line / 92.2% branch**
+  - `GateSight.Storage`: **98.0% line / 91.2% branch**
+  - `GateSight.Domain`: **94.0% line / 92.6% branch**
   - `GateSight.Application`: **92.2% line / 71.4% branch**
-  - `GateSight.Edge.Api`: **74.0% line / 48.7% branch**
-  - `GateSight.Inference`: **60.9% line / 52.9% branch** *(excludes live external `.onnx` weight invocation)*
+  - `GateSight.Inference`: **91.5% line / 72.8% branch** *(includes live `Microsoft.ML.OnnxRuntime` inference with dynamically generated ONNX models)*
+  - `GateSight.Edge.Api`: **80.9% line / 54.5% branch**
 
 ---
 
@@ -22,10 +22,10 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Level | Filter Command | Count | Suites & Scope |
 | :--- | :--- | ---: | :--- |
-| **Component / Unit** | `dotnet test --filter "TestLevel=Unit"` | 128 | `MercosulPlateNormalizerTests`, `MultiFrameConsensusAggregatorTests`, `AntiPassbackGuardTests`, `FrozenPolicyCacheTests`, `GateDecisionEngineTests`, `InferenceComponentsTests`, `SyncRetryPolicyAndChannelTests`, `BlackBoxDesignTechniqueTests`, `WhiteBoxBranchAndPathTests` |
-| **Integration** | `dotnet test --filter "TestLevel=Integration"` | 14 | `EdgePipelineAndOfflineSyncTests` (pipeline + SQLite WAL + crash restart + HTTP 503 backoff), `EdgeApiAndParkMeshTests` (HTTP + SSE + API key + `ParkMeshAllocationSyncTarget`), `ConfirmationRegressionMaintenanceTests` |
-| **System** | `dotnet test --filter "TestLevel=System"` | 8 | `SystemEndToEndTests` (raw RGB24 ingest, mixed traffic bursts, background `OutboxSyncWorker` drain, live `ParkMesh` wiring) & `NonFunctionalQualityTests` |
-| **Acceptance (UAT)** | `dotnet test --filter "TestLevel=Acceptance"` | 5 | `AcceptanceScenarioTests` (`UAT01`–`UAT05` mapping directly to offline autonomy, blur/OCR resilience, blacklist override, anti-passback loop hold, and visitor lane mode) |
+| **Component / Unit** | `dotnet test --filter "TestLevel=Unit"` | 133 | `MercosulPlateNormalizerTests`, `MultiFrameConsensusAggregatorTests`, `AntiPassbackGuardTests`, `FrozenPolicyCacheTests`, `GateDecisionEngineTests`, `InferenceComponentsTests`, `SyncRetryPolicyAndChannelTests`, `BlackBoxDesignTechniqueTests`, `WhiteBoxBranchAndPathTests`, `ApplicationAndDomainEdgeTests`, `EdgeApiServices` |
+| **Integration** | `dotnet test --filter "TestLevel=Integration"` | 20 | `OnnxRuntimeInferenceTests` (real `OnnxSessionPool` + `OnnxAnprEngine` + `OnnxWarmupHostedService`), `EdgePipelineAndOfflineSyncTests` (SQLite WAL + restart + HTTP 503), `EdgeApiAndParkMeshTests`, `ConfirmationRegressionMaintenanceTests`, `SmokeContractAndApiEdgeTests` |
+| **System** | `dotnet test --filter "TestLevel=System"` | 10 | `SystemEndToEndTests`, `NonFunctionalQualityTests`, `ChaosResilienceTests`, `SMOKE01` |
+| **Acceptance (UAT)** | `dotnet test --filter "TestLevel=Acceptance"` | 5 | `AcceptanceScenarioTests` (`UAT01`–`UAT05`) |
 
 ---
 
@@ -33,11 +33,13 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Type | Filter Command | Count | What Is Verified |
 | :--- | :--- | ---: | :--- |
-| **Functional** | `dotnet test --filter "TestType=Functional"` | 143 | Mercosul/Legacy normalization, OCR positional correction, multi-frame consensus, anti-passback, L1 policies, ONNX/synthetic pre/postprocessing, WAL outbox persistence, Minimal APIs, SSE, and `ParkMesh` payload mapping. |
-| **Non-Functional** | `dotnet test --filter "TestType=NonFunctional"` | 5 | **Performance SLA** (end-to-end P95 `< 50 ms`), **Concurrency & Load** (parallel mixed reads/writes with zero 5xx / zero `SQLITE_BUSY`), **Memory / Backpressure** (bounded channel under 1,000-frame flood), **Security** (RFC 9457 `401` across all protected routes + SQL injection hardening), and **Observability** (OpenAPI + Prometheus exposition). |
-| **Confirmation** | `dotnet test --filter "TestType=Confirmation"` | 3 | `CONF01` (empty `FrozenPolicyCache` `ReadOnlySpan<char>` lookup), `CONF02` (deferred `IConfiguration` host override binding), `CONF03` (simulated network outage never exhausts `max_attempts`). |
-| **Regression** | `dotnet test --filter "TestType=Regression"` | 2 | `REG01` (position-4 Mercosul vs Legacy immutability), `REG02` (SQLite atomic transaction rollback on outbox `idempotency_key` collision). |
-| **Maintenance** | `dotnet test --filter "TestType=Maintenance"` | 2 | `MAINT01` (idempotent repeated schema initialization preserving existing data), `MAINT02` (dead-letter replay recovery via `/api/sync/dead-letter/replay`). |
+| **Functional** | `dotnet test --filter "TestType=Functional"` | 152 | Mercosul/Legacy normalization, OCR positional correction, multi-frame consensus, anti-passback, L1 policies, real ONNX Runtime & synthetic inference, WAL outbox persistence, Minimal APIs, SSE, `PipelineMetrics`, and `ParkMesh` error/retry handling. |
+| **Non-Functional** | `dotnet test --filter "TestType=NonFunctional"` | 6 | **Performance SLA** (P95 `< 50 ms`), **Concurrency & Load** (zero 5xx / zero `SQLITE_BUSY`), **Memory / Backpressure** (1,000-frame channel flood), **Security** (RFC 9457 `401` + SQL injection hardening), **Observability** (OpenAPI + Prometheus), and **Chaos Resilience** (`CHAOS01`: network flapping under 4-lane concurrent traffic + L1 policy swaps with zero loss). |
+| **Smoke** | `dotnet test --filter "TestType=Smoke"` | 1 | `SMOKE01`: liveness, readiness (`WAL`), core endpoints, Prometheus, OpenAPI, and zero-build `web/` static assets. |
+| **Contract** | `dotnet test --filter "TestType=Contract"` | 2 | `CONTRACT01` (exact JSON schema of all 5 live SSE events), `CONTRACT02` (RFC 9457 `ProblemDetails` + `traceId` across all validation error branches). |
+| **Confirmation** | `dotnet test --filter "TestType=Confirmation"` | 3 | `CONF01` (empty `FrozenPolicyCache` `ReadOnlySpan<char>` lookup), `CONF02` (deferred `IConfiguration` host override binding), `CONF03` (simulated outage never exhausts `max_attempts`). |
+| **Regression** | `dotnet test --filter "TestType=Regression"` | 2 | `REG01` (position-4 Mercosul vs Legacy immutability), `REG02` (SQLite atomic transaction rollback on `idempotency_key` collision). |
+| **Maintenance** | `dotnet test --filter "TestType=Maintenance"` | 2 | `MAINT01` (idempotent repeated schema initialization), `MAINT02` (dead-letter replay recovery via `/api/sync/dead-letter/replay`). |
 
 ---
 
@@ -45,12 +47,23 @@ GateSight structures its automated test suite along three orthogonal ISTQB xUnit
 
 | Technique | Filter Command | Count | Applied Methods |
 | :--- | :--- | ---: | :--- |
-| **Black-Box** | `dotnet test --filter "TestTechnique=BlackBox"` | 128 | **Equivalence Partitioning** (Mercosul/Legacy/invalid classes), **Boundary Value Analysis** (correction limit 2/3, confidence 0.6499/0.65 & 0.9699/0.97, window 450/451 ms, cooldown 14.999/15.000 s, NMS threshold), **Decision Table** (9-row `GateDecisionEngine` rule matrix), **State Transition** (Deny → Allow → Debounce → Revoke), plus System/UAT/Non-Functional HTTP black-box suites. |
-| **White-Box** | `dotnet test --filter "TestTechnique=WhiteBox"` | 27 | Internal branch/path and guard coverage across `MercosulPlateNormalizer`, `MultiFrameConsensusAggregator`, `AntiPassbackGuard` (64-write auto-purge path), `FrozenPolicyCache`, `RgbToTensorPreprocessor`, `NonMaxSuppression`, `CtcGreedyDecoder` (`> 256` heap fallback & custom blank index), `SyncRetryPolicy`, `FrameIngestionChannel` pooled buffer release, and SQLite WAL transaction rollback paths. |
+| **Black-Box** | `dotnet test --filter "TestTechnique=BlackBox"` | 132 | **Equivalence Partitioning**, **Boundary Value Analysis**, **Decision Table** (9-row matrix), **State Transition**, plus System/UAT/Smoke/Contract/Non-Functional/Chaos HTTP suites. |
+| **White-Box** | `dotnet test --filter "TestTechnique=WhiteBox"` | 36 | Real ONNX Runtime session pooling/warmup/NMS/CTC branches, `PipelineMetrics` ring-buffer wrap-around, `OutboxSyncService` exception/dead-letter branches, `SseEventStreamHub` backpressure, `ParkMesh` timeout/429/408/invalid-JSON branches, `AntiPassbackGuard` 64-write auto-purge, and SQLite transaction rollback paths. |
 
 ---
 
-## 5. Collecting Code Coverage Locally
+## 5. k6 Load, Stress, Spike & Offline-Chaos Suite (`tests/k6/`)
+
+| Script | Scenario | Enforced Thresholds |
+| :--- | :--- | :--- |
+| [smoke.js](../tests/k6/smoke.js) | 1 VU / 10s health + blurry/OCR vehicle simulation + `/metrics` | `http_req_failed == 0`, `edge P95 < 50ms` |
+| [load.js](../tests/k6/load.js) | Ramping 5 → 15 VUs across 4 gates with mixed Mercosul plates | `http_req_failed < 1%`, `edge P95 < 50ms` |
+| [stress-and-spike.js](../tests/k6/stress-and-spike.js) | 40-VU rush-hour spike + concurrent atomic L1 policy swaps | `http_req_failed < 1%`, zero 5xx, `edge P95 < 50ms` |
+| [offline-chaos.js](../tests/k6/offline-chaos.js) | Cuts network (`SQLite WAL`), sustains traffic, reconnects & verifies `pending == 0` | `http_req_failed == 0`, `edge P95 < 50ms` |
+
+---
+
+## 6. Collecting Code Coverage Locally
 
 ```bash
 dotnet test GateSight.sln --collect:"XPlat Code Coverage" --results-directory TestResults
