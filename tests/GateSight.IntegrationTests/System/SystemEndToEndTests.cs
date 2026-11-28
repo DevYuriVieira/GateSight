@@ -2,11 +2,23 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GateSight.Application.Abstractions;
+using GateSight.Application.Pipeline;
+using GateSight.Application.Sync;
+using GateSight.Domain.Consensus;
+using GateSight.Domain.Decisions;
+using GateSight.Domain.Policies;
 using GateSight.Edge.Api.Integrations;
+using GateSight.Edge.Api.Services;
+using GateSight.Edge.Api.Streaming;
+using GateSight.Edge.Api.Workers;
+using GateSight.Inference.Synthetic;
+using GateSight.Storage.Cache;
+using GateSight.Storage.Sqlite;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace GateSight.IntegrationTests.System;
@@ -210,6 +222,57 @@ public sealed class SystemEndToEndTests : IDisposable
         }, TimeSpan.FromSeconds(5));
 
         Assert.True(persisted, "FrameConsumerWorker did not persist consensus passage from BoundedChannel.");
+    }
+
+    [Fact]
+    [Trait("TestLevel", "Integration")]
+    [Trait("TestTechnique", "WhiteBox")]
+    public async Task FrameConsumerWorker_GracefulShutdown_DrainsQueuedFramesBeforeExiting()
+    {
+        using var store = new SqliteEdgeStore(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = _dbPath }));
+        await store.InitializeAsync();
+
+        var cache = new FrozenPolicyCache([new PlatePolicy("GRC1A23", AccessRule.Authorized, VehicleType.EV)]);
+        var engine = new DeterministicAnprEngine();
+        await engine.WarmupAsync();
+
+        var toggle = new NetworkFaultToggle();
+        using var metrics = new PipelineMetrics();
+        var channel = new FrameIngestionChannel(16, metrics);
+        var pipeline = new GateProcessingPipeline(
+            engine,
+            new MultiFrameConsensusAggregator(new ConsensusOptions()),
+            new GateDecisionEngine(cache, new AntiPassbackGuard()),
+            store,
+            toggle);
+
+        var generator = new SyntheticPlateFrameGenerator();
+        var orchestrator = new GateOrchestratorService(
+            pipeline,
+            generator,
+            new SimulatedBarrierActuator(),
+            store,
+            toggle,
+            new OutboxSyncService(store, new LocalSinkTarget(), toggle, new SyncRetryPolicy(), NullLogger<OutboxSyncService>.Instance),
+            metrics,
+            new SseEventStreamHub(),
+            TimeProvider.System);
+
+        using var worker = new FrameConsumerWorker(channel, orchestrator, NullLogger<FrameConsumerWorker>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+
+        var burst = generator.GenerateVehicleBurst("GATE-GRACE", "GRC1A23", DateTimeOffset.UtcNow, frameCount: 3);
+        foreach (var frame in burst)
+        {
+            Assert.True(channel.TryEnqueue(frame));
+        }
+
+        await worker.StopAsync(CancellationToken.None);
+
+        var passages = await store.GetRecentPassagesAsync(10);
+        var single = Assert.Single(passages);
+        Assert.Equal("GRC1A23", single.Plate);
+        Assert.Equal(DecisionOutcome.Allow, single.Decision);
     }
 
     private WebApplicationFactory<Program> CreateFactory() =>

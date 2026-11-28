@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using GateSight.Application.Abstractions;
 using GateSight.Application.Pipeline;
 using GateSight.Application.Sync;
@@ -6,6 +7,7 @@ using GateSight.Domain.Decisions;
 using GateSight.Domain.Events;
 using GateSight.Domain.Plates;
 using GateSight.Domain.Policies;
+using GateSight.Inference.Synthetic;
 using GateSight.Storage.Cache;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -148,6 +150,45 @@ public sealed class ApplicationAndDomainEdgeTests
         Assert.Equal(ConsensusStatus.DroppedLowConfidence, nanResult.Status);
     }
 
+    [Fact]
+    public async Task GateSightTelemetry_ActivitySource_EmitsGateProcessFrameSpanWithExpectedTags()
+    {
+        var recorded = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == GateSightTelemetry.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => recorded.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero));
+        var cache = new FrozenPolicyCache([new PlatePolicy("ABC1D23", AccessRule.Authorized, VehicleType.EV)]);
+        var engine = new DeterministicAnprEngine();
+        await engine.WarmupAsync();
+
+        var pipeline = new GateProcessingPipeline(
+            engine,
+            new MultiFrameConsensusAggregator(new ConsensusOptions { MinVotesRequired = 1, MinWeightedScore = 0.8 }, time),
+            new GateDecisionEngine(cache, new AntiPassbackGuard(timeProvider: time), timeProvider: time),
+            new InMemoryOutboxStorage([]),
+            new NetworkFaultToggle(),
+            timeProvider: time);
+
+        var generator = new SyntheticPlateFrameGenerator();
+        var frame = generator.GenerateFrame("GATE-TR", "ABC1D23", time.GetUtcNow());
+        await pipeline.ProcessFrameAsync(frame);
+
+        var span = Assert.Single(recorded);
+        Assert.Equal("gate.process_frame", span.OperationName);
+        Assert.Equal("GATE-TR", span.GetTagItem("gate.id"));
+        Assert.Equal("Synthetic", span.GetTagItem("anpr.provider"));
+        Assert.Equal("Reached", span.GetTagItem("consensus.status"));
+        Assert.Equal("Allow", span.GetTagItem("decision.outcome"));
+        Assert.Equal("ABC1D23", span.GetTagItem("decision.plate"));
+        Assert.Equal(false, span.GetTagItem("offline.mode"));
+    }
+
     private sealed class DelegateSyncTarget(Func<OutboxMessage, Task<SyncDispatchResult>> fn) : ISyncTarget
     {
         public string TargetName => "DelegateTarget";
@@ -162,6 +203,7 @@ public sealed class ApplicationAndDomainEdgeTests
         public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<PlatePolicy>> LoadPoliciesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<PlatePolicy>>([]);
         public Task UpsertPolicyAsync(PlatePolicy policy, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<int> BulkUpsertPoliciesAsync(IReadOnlyList<PlatePolicy> policies, CancellationToken cancellationToken = default) => Task.FromResult(policies.Count);
         public Task<bool> DeletePolicyAsync(string normalizedPlate, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task RecordPassageAndOutboxAsync(GatePassageRecord passage, OutboxMessage? outboxMessage, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<GatePassageRecord>> GetRecentPassagesAsync(int limit = 50, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GatePassageRecord>>([]);
@@ -181,5 +223,7 @@ public sealed class ApplicationAndDomainEdgeTests
         }
         public Task<int> ResetPendingAttemptsToNowAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(due.Count);
         public Task<int> ReplayDeadLettersAsync(DateTimeOffset utcNow, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<RetentionCleanupResult> CleanupSentOutboxAndCheckpointAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new RetentionCleanupResult(0, false));
     }
 }

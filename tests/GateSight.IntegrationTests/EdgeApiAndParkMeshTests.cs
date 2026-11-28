@@ -250,6 +250,58 @@ public sealed class EdgeApiAndParkMeshTests : IDisposable
         Assert.Equal(4, capturedRequests.Count);
     }
 
+    [Fact]
+    public async Task BulkPolicySync_UpsertsInSingleTransactionAndAtomicallySwapsL1Cache()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        var badBatch = await client.PostAsJsonAsync("/api/policies/bulk", new
+        {
+            items = new[]
+            {
+                new { plate = "BLK1A23", accessRule = "Authorized", vehicleType = "EV", ownerLabel = "Fleet A" },
+                new { plate = "INVALID", accessRule = "Authorized", vehicleType = "EV", ownerLabel = "Bad" }
+            }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badBatch.StatusCode);
+        Assert.Equal("application/problem+json", badBatch.Content.Headers.ContentType?.MediaType);
+
+        var afterBad = await client.GetFromJsonAsync<JsonElement>("/api/policies");
+        Assert.DoesNotContain(afterBad.GetProperty("items").EnumerateArray(), p => p.GetProperty("plate").GetString() == "BLK1A23");
+
+        var validBatch = await client.PostAsJsonAsync("/api/policies/bulk", new
+        {
+            items = new[]
+            {
+                new { plate = "BLK1A23", accessRule = "Authorized", vehicleType = "EV", ownerLabel = "Fleet A" },
+                new { plate = "BLK2B34", accessRule = "Vip", vehicleType = "SUV", ownerLabel = "Fleet B" }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, validBatch.StatusCode);
+        var bulkJson = await validBatch.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, bulkJson.GetProperty("upsertedCount").GetInt32());
+
+        var simRes = await client.PostAsJsonAsync("/api/gate/simulate/vehicle", new
+        {
+            gateId = "GATE-BLK",
+            plate = "BLK2B34",
+            frameCount = 3,
+            includeImageDataUrl = false
+        });
+        Assert.Equal(HttpStatusCode.OK, simRes.StatusCode);
+        var simJson = await simRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Allow", simJson.GetProperty("decision").GetString());
+
+        using var authFactory = CreateFactory(apiKey: "bulk-secret");
+        using var authClient = authFactory.CreateClient();
+        var unauth = await authClient.PostAsJsonAsync("/api/policies/bulk", new
+        {
+            items = new[] { new { plate = "BLK3C45", accessRule = "Authorized" } }
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauth.StatusCode);
+    }
+
     private WebApplicationFactory<Program> CreateFactory(string? apiKey = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {

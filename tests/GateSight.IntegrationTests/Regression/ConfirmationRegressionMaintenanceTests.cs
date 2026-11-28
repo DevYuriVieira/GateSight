@@ -233,6 +233,52 @@ public sealed class ConfirmationRegressionMaintenanceTests : IDisposable
         Assert.True(drained, "Replayed dead-letter event was not drained by OutboxSyncWorker.");
     }
 
+    [Fact]
+    [Trait("TestType", "Maintenance")]
+    [Trait("TestTechnique", "WhiteBox")]
+    public async Task MAINT03_WalRetentionCleanup_DeletesOnlyOldSentOutboxAndRunsTruncateCheckpoint()
+    {
+        var now = new DateTimeOffset(2026, 11, 27, 22, 0, 0, TimeSpan.Zero);
+        using var store = CreateStore();
+        await store.InitializeAsync();
+
+        var oldSentTime = now.AddDays(-10);
+        var recentSentTime = now.AddDays(-1);
+
+        var oldSentPassage = Guid.CreateVersion7(oldSentTime);
+        var oldSentEvent = Guid.CreateVersion7(oldSentTime);
+        await store.RecordPassageAndOutboxAsync(
+            new GatePassageRecord(oldSentPassage, "G1", "AAA1A11", PlateFormat.Mercosul, VehicleType.Standard, DecisionOutcome.Allow, 0.95, 3, false, default, oldSentTime),
+            new OutboxMessage(oldSentEvent, $"G1:{oldSentPassage:D}", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, oldSentTime, null, oldSentTime, null));
+        await store.MarkOutboxSentAsync(oldSentEvent, oldSentTime);
+
+        var recentSentPassage = Guid.CreateVersion7(recentSentTime);
+        var recentSentEvent = Guid.CreateVersion7(recentSentTime);
+        await store.RecordPassageAndOutboxAsync(
+            new GatePassageRecord(recentSentPassage, "G1", "BBB2B22", PlateFormat.Mercosul, VehicleType.Standard, DecisionOutcome.Allow, 0.95, 3, false, default, recentSentTime),
+            new OutboxMessage(recentSentEvent, $"G1:{recentSentPassage:D}", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, recentSentTime, null, recentSentTime, null));
+        await store.MarkOutboxSentAsync(recentSentEvent, recentSentTime);
+
+        var pendingPassage = Guid.CreateVersion7(oldSentTime);
+        var pendingEvent = Guid.CreateVersion7(oldSentTime);
+        await store.RecordPassageAndOutboxAsync(
+            new GatePassageRecord(pendingPassage, "G1", "CCC3C33", PlateFormat.Mercosul, VehicleType.Standard, DecisionOutcome.Allow, 0.95, 3, true, default, oldSentTime),
+            new OutboxMessage(pendingEvent, $"G1:{pendingPassage:D}", "VehicleAdmitted", "{}", OutboxStatus.Pending, 0, 10, oldSentTime, null, oldSentTime, null));
+
+        var dlqPassage = Guid.CreateVersion7(oldSentTime);
+        var dlqEvent = Guid.CreateVersion7(oldSentTime);
+        await store.RecordPassageAndOutboxAsync(
+            new GatePassageRecord(dlqPassage, "G1", "DDD4D44", PlateFormat.Mercosul, VehicleType.Standard, DecisionOutcome.Allow, 0.95, 3, false, default, oldSentTime),
+            new OutboxMessage(dlqEvent, $"G1:{dlqPassage:D}", "VehicleAdmitted", "{}", OutboxStatus.DeadLetter, 10, 10, oldSentTime, "HTTP 400", oldSentTime, null));
+
+        var cleanup = await store.CleanupSentOutboxAndCheckpointAsync(now.AddDays(-7));
+        Assert.Equal(1, cleanup.DeletedSentOutboxRows);
+        Assert.True(cleanup.CheckpointExecuted);
+
+        var counts = await store.GetOutboxCountsAsync();
+        Assert.Equal(new OutboxCounts(Pending: 1, Sent: 1, DeadLetter: 1), counts);
+    }
+
     private SqliteEdgeStore CreateStore() =>
         new(new SqliteConnectionFactory(new SqliteStorageOptions { DatabasePath = _dbPath }));
 
