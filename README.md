@@ -24,6 +24,14 @@
 
 ---
 
+## Visual Preview
+
+<p align="center">
+  <img src="docs/screenshots/desktop-console.png" alt="GateSight Edge ANPR/LPR Operator Console" width="92%" />
+</p>
+
+---
+
 <a name="-english"></a>
 # 🇺🇸 English
 
