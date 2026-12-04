@@ -41,16 +41,16 @@ export class GateCanvasRenderer {
     const w = canvas.width;
     const h = canvas.height;
 
-    ctx.fillStyle = '#060913';
+    ctx.fillStyle = '#08090b';
     ctx.fillRect(0, 0, w, h);
 
     if (this.frameImage) {
       ctx.drawImage(this.frameImage, 0, 0, w, h);
     } else {
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#525866';
       ctx.font = '600 15px ui-monospace, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('AWAITING CAMERA FRAME — TRIGGER SIMULATION', w / 2, h / 2);
+      ctx.fillText('AWAITING CAMERA FRAME - TRIGGER SIMULATION', w / 2, h / 2);
     }
 
     if (this.bbox && this.bbox.width > 0 && this.bbox.height > 0) {
@@ -74,7 +74,7 @@ export class GateCanvasRenderer {
         const textWidth = ctx.measureText(this.label).width + 14;
         ctx.fillStyle = boxColor;
         ctx.fillRect(bx, Math.max(0, by - 24), textWidth, 22);
-        ctx.fillStyle = '#0b1120';
+        ctx.fillStyle = '#0a0b0d';
         ctx.textAlign = 'left';
         ctx.fillText(this.label, bx + 7, Math.max(15, by - 9));
       }
@@ -82,7 +82,7 @@ export class GateCanvasRenderer {
 
     const pivotX = 56;
     const pivotY = h - 36;
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#2a2f3a';
     ctx.fillRect(pivotX - 16, pivotY - 12, 32, 48);
 
     ctx.save();
