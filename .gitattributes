@@ -3,3 +3,5 @@
 *.png binary
 *.onnx binary
 *.db binary
+web/** linguist-vendored
+tests/k6/** linguist-vendored
