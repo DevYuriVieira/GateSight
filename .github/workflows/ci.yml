@@ -41,6 +41,16 @@ jobs:
           --results-directory TestResults/Integration
           --verbosity normal
 
+      - name: Security Vulnerability Scan (Trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '0'
+
       - name: Upload coverage artifacts
         if: always()
         uses: actions/upload-artifact@v4
