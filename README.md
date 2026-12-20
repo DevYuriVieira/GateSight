@@ -1056,7 +1056,7 @@ graph TD
     K6 -->|"Load & Chaos Traffic"| Edge
 ```
 
-The [Dockerfile](Dockerfile) executes a multi-stage `.NET 10` build (`Release`, `--no-restore`), strips the runtime down to `aspnet:10.0`, installs minimal `curl` for `HEALTHCHECK` (`GET /health/live`), sets permissions on `/app/data` and `/app/models`, and runs under non-root `USER app`.
+The [Dockerfile](Dockerfile) executes a multi-stage `.NET 10` build (`Release`, `--no-restore`), strips the runtime down to `aspnet:10.0`, installs minimal `curl` for `HEALTHCHECK` (`GET /health/live`), sets permissions on `/app/data` and `/app/models`, and runs under non-root `USER app`. The GitHub Actions CI workflow (`.github/workflows/ci.yml`) also runs automated **Trivy** vulnerability scans (`CRITICAL,HIGH`).
 
 ---
 
@@ -2316,7 +2316,7 @@ graph TD
     K6 -->|"Carga & Caos"| Edge
 ```
 
-O [Dockerfile](Dockerfile) realiza build multi-stage em `.NET 10` (`Release`, `--no-restore`), empacota sobre `aspnet:10.0`, instala apenas `curl` para o `HEALTHCHECK` (`GET /health/live`), ajusta permissões em `/app/data` e `/app/models` e executa como usuário não-root `USER app`.
+O [Dockerfile](Dockerfile) realiza build multi-stage em `.NET 10` (`Release`, `--no-restore`), empacota sobre `aspnet:10.0`, instala apenas `curl` para o `HEALTHCHECK` (`GET /health/live`), ajusta permissões em `/app/data` e `/app/models` e executa como usuário não-root `USER app`. O pipeline CI (`.github/workflows/ci.yml`) também executa varredura automatizada de vulnerabilidades com **Trivy** (`CRITICAL,HIGH`).
 
 ---
 
